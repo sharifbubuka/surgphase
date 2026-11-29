@@ -65,7 +65,7 @@ All entry points are [poe](https://poethepoet.natn.io/) tasks defined in `poe_ta
 
 ```sh
 uv run poe sample-frames --video assets/videos/pat01.mp4 assets/videos/pat02.mp4 assets/videos/pat04.mp4 \
-  --output assets/frames --fps 1 15 30
+  --output assets/frames --fps 1 15
 ```
 
 **2. Annotate frames**
@@ -81,7 +81,7 @@ uv run poe annotate-frames --surgery-id pat01 pat02 pat04 --annotation-id defaul
 
 ```sh
 uv run poe encode-frames --annotations assets/annotations/default/annotated_frames.csv \
-  --phase-group default --fps 1 15 30 --models SurgVLP SurgCLIP SurgMotion300M
+  --phase-group default --fps 1 15 --models SurgVLP SurgCLIP SurgMotion300M
 ```
 
 **4. Evaluate** (zero-shot, frame heads and sequence heads with every temporal decoding)

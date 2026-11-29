@@ -1,6 +1,6 @@
 from pathlib import Path
 
-FPS = [1.0, 2.0, 5.0, 15.0, 30.0]
+FPS = [1.0, 15.0]
 
 PATIENTS = [
     "pat01",

@@ -1,6 +1,6 @@
 [tasks.sample-frames]
 cmd = "python scripts/sample_frames.py"
-# uv run poe sample-frames --video assets/videos/pat01.mp4 assets/videos/pat02.mp4  assets/videos/pat04.mp4 --output assets/frames --fps 1 15 30
+# uv run poe sample-frames --video assets/videos/pat01.mp4 assets/videos/pat02.mp4  assets/videos/pat04.mp4 --output assets/frames --fps 1 15
 
 [tasks.annotate-frames]
 cmd = "python scripts/annotate_frames.py"
@@ -16,7 +16,7 @@ cmd = "python scripts/train_head.py"
 
 [tasks.encode-frames]
 cmd = "python scripts/encode_frames.py"
-# uv run poe encode-frames --annotations assets/annotations/default/annotated_frames.csv --fps 1 15 30 --models SurgVLP SurgCLIP SurgMotion300M
+# uv run poe encode-frames --annotations assets/annotations/default/annotated_frames.csv --fps 1 15 --models SurgVLP SurgCLIP SurgMotion300M
 
 [tasks.evaluate]
 cmd = "python scripts/evaluate.py"

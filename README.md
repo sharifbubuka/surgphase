@@ -57,7 +57,7 @@ assets/
 └── prompts/default.json                           # zero-shot prompts per phase
 ```
 
-The videos show laparoscopic totally extraperitoneal (TEP) inguinal hernia repair, annotated in five phases: access, preperitoneal dissection, hernia sac dissection, mesh placement and exit. Everything runs at 1 fps, and every decoder is online (it only uses the current and earlier frames). See `docs/adr/` for why.
+The videos show laparoscopic totally extraperitoneal (TEP) inguinal hernia repair, annotated in five phases: preperitoneal access, space dissection, sac reduction, mesh placement and desufflation. Everything runs at 1 fps, and every decoder is online (it only uses the current and earlier frames). See `docs/adr/` for why.
 
 ## Usage
 
@@ -137,7 +137,7 @@ uv run poe train-head --model SurgVLP --annotations assets/annotations/default/a
 uv run poe load-model --model SurgVLP --head results/finetuning/SurgVLP_native_default_fps1_simple_head.pt
 ```
 
-**Analyse results** in `notebooks/`: data, embeddings, zero-shot and trained heads with the final test.
+**Analyse results** in `notebooks/`, six chapters read in order: data, embeddings, zero-shot, trained heads, temporal decoding (stability metrics, decoder ladder, camera interruptions, strict phase order) and the final test. Chapter 5 reads `results/evaluation/ladder/`, written by `uv run poe rescore`.
 
 ## Project structure
 

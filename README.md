@@ -66,16 +66,16 @@ All entry points are [poe](https://poethepoet.natn.io/) tasks defined in `poe_ta
 **1. Sample frames**
 
 ```sh
-uv run poe sample-frames --video assets/videos/pat01.mp4 assets/videos/pat02.mp4 assets/videos/pat04.mp4 \
+uv run poe sample-frames --video assets/videos/pat01.mp4 assets/videos/pat03.mp4 assets/videos/pat04.mp4 \
   --output assets/frames --fps 1
 ```
 
 **2. Annotate frames**
 
 ```sh
-uv run poe annotate-frames --surgery-id pat01 pat02 pat04 --annotation-id default \
-  --frames-dir assets/frames/pat01/fps1 assets/frames/pat02/fps1 assets/frames/pat04/fps1 --fps 1 \
-  --annotations assets/annotations/default/pat01.json assets/annotations/default/pat02.json assets/annotations/default/pat04.json \
+uv run poe annotate-frames --surgery-id pat01 pat03 pat04 --annotation-id default \
+  --frames-dir assets/frames/pat01/fps1 assets/frames/pat03/fps1 assets/frames/pat04/fps1 --fps 1 \
+  --annotations assets/annotations/default/pat01.json assets/annotations/default/pat03.json assets/annotations/default/pat04.json \
   --test-surgeries pat01 --output assets/annotations/default/annotated_frames.csv
 ```
 
@@ -127,7 +127,7 @@ See `frontend/README.md` for frontend development.
 
 ```sh
 uv run poe train-head --model SurgVLP --annotations assets/annotations/default/annotated_frames.csv \
-  --fps 1 --train-surgeries pat02 pat03 --val-surgeries pat04 \
+  --fps 1 --train-surgeries pat03 pat05 --val-surgeries pat04 \
   --head-type simple --class-weights --output-dir results/finetuning
 ```
 

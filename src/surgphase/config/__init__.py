@@ -4,7 +4,6 @@ FPS = [1.0]
 
 PATIENTS = [
     "pat01",
-    "pat02",
     "pat03",
     "pat04",
     "pat05",

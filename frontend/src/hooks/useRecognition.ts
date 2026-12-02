@@ -15,10 +15,12 @@ export function useRecognition() {
   useEffect(() => {
     const ws = new WebSocket(recognitionSocketUrl())
     socket.current = ws
-    ws.onopen = () => setState('open')
-    ws.onclose = () => setState((current) => (current === 'error' ? current : 'closed'))
-    ws.onerror = () => setState('error')
+    const isCurrent = () => socket.current === ws
+    ws.onopen = () => isCurrent() && setState('open')
+    ws.onclose = () => isCurrent() && setState((current) => (current === 'error' ? current : 'closed'))
+    ws.onerror = () => isCurrent() && setState('error')
     ws.onmessage = (event) => {
+      if (!isCurrent()) return
       const message = JSON.parse(event.data) as ServerMessage
       if (message.type === 'recognition') {
         setResults((previous) => [...previous, message])

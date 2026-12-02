@@ -159,7 +159,17 @@ export default function App() {
         </div>
         <div className="flex items-center gap-2">
           {config && <Badge variant="secondary">{config.model}</Badge>}
-          <Badge variant={recognition.state === 'open' ? 'default' : 'destructive'}>{recognition.state}</Badge>
+          <Badge
+            className={
+              recognition.state === 'open'
+                ? 'bg-green-600 text-white'
+                : recognition.state === 'connecting'
+                  ? 'bg-orange-200 text-orange-900'
+                  : 'bg-red-600 text-white'
+            }
+          >
+            {recognition.state}
+          </Badge>
         </div>
       </header>
 

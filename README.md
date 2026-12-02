@@ -17,8 +17,9 @@ SurgPhase benchmarks pretrained surgical foundation models for frame-level phase
 
 - **Zero-shot** classification from text prompts (vision-language models only).
 - **Frame heads** (linear / MLP) and a causal **MS-TCN sequence head** trained on frozen embeddings.
-- **Temporal decoding**: moving average, moving median, exponential moving average, HMM filtering (online) and Viterbi (offline).
-- **Evaluation** with leave-one-surgery-out splits: accuracy, macro F1, Jaccard, edit score and segmental F1@{10, 25, 50}.
+- **Temporal decoding** (online only): trailing moving average, moving median, exponential moving average and HMM forward filtering.
+- **Evaluation** with leave-one-surgery-out on the train split and a held-back test split: accuracy, macro F1, Jaccard, edit score and segmental F1@{10, 25, 50}.
+- **Demo** of online recognition on a test surgery in the browser.
 
 ## Models
 
@@ -39,7 +40,7 @@ Requires Python 3.11, [uv](https://docs.astral.sh/uv/) and a CUDA GPU (recommend
 ```sh
 git clone https://github.com/sharifbubuka/surgphase.git
 cd surgphase
-uv sync                    # add --group notebook to run the notebooks
+uv sync                    # installs the dev, notebook and demo groups
 ```
 
 ## Data
@@ -49,13 +50,14 @@ Videos, frames and annotations are not distributed. Use this layout:
 ```
 assets/
 ├── videos/<surgery>.mp4
-├── frames/<surgery>/fps<N>/frame_000000.png       # created by sample-frames
-├── annotations/<group>/<surgery>.json             # phase intervals
-├── annotations/<group>/annotated_frames.csv       # created by annotate-frames
-└── phases/<group>.json                            # phase names and prompts
+├── frames/<surgery>/fps1/frame_000000.png         # created by sample-frames
+├── annotations/default/<surgery>.json             # phase intervals per surgery
+├── annotations/default/annotated_frames.csv       # created by annotate-frames
+├── phases/default.json                            # the five phases and their order
+└── prompts/default.json                           # zero-shot prompts per phase
 ```
 
-Phase groups: `default` and `merged6&7`.
+The videos show laparoscopic totally extraperitoneal (TEP) inguinal hernia repair, annotated in five phases: access, preperitoneal dissection, hernia sac dissection, mesh placement and exit. Everything runs at 1 fps, and every decoder is online (it only uses the current and earlier frames). See `docs/adr/` for why.
 
 ## Usage
 
@@ -65,7 +67,7 @@ All entry points are [poe](https://poethepoet.natn.io/) tasks defined in `poe_ta
 
 ```sh
 uv run poe sample-frames --video assets/videos/pat01.mp4 assets/videos/pat02.mp4 assets/videos/pat04.mp4 \
-  --output assets/frames --fps 1 15
+  --output assets/frames --fps 1
 ```
 
 **2. Annotate frames**
@@ -74,58 +76,86 @@ uv run poe sample-frames --video assets/videos/pat01.mp4 assets/videos/pat02.mp4
 uv run poe annotate-frames --surgery-id pat01 pat02 pat04 --annotation-id default \
   --frames-dir assets/frames/pat01/fps1 assets/frames/pat02/fps1 assets/frames/pat04/fps1 --fps 1 \
   --annotations assets/annotations/default/pat01.json assets/annotations/default/pat02.json assets/annotations/default/pat04.json \
-  --output assets/annotations/default/annotated_frames.csv
+  --test-surgeries pat01 --output assets/annotations/default/annotated_frames.csv
 ```
+
+`--test-surgeries` marks surgeries as the `test` split in the CSV's `split` column. Test surgeries are never used for training or configuration selection.
 
 **3. Encode frames** (cached in `results/embeddings/`)
 
 ```sh
 uv run poe encode-frames --annotations assets/annotations/default/annotated_frames.csv \
-  --phase-group default --fps 1 15 --models SurgVLP SurgCLIP SurgMotion300M
+  --fps 1 --models SurgVLP SurgCLIP SurgMotion300M --preprocessor letterbox
 ```
 
-**4. Evaluate** (zero-shot, frame heads and sequence heads with every temporal decoding)
+**4. Evaluate on the train split** (leave-one-surgery-out, every online decoding)
 
 ```sh
-uv run poe evaluate --annotations assets/annotations/default/annotated_frames.csv \
-  --phase-group default --fps 1 --models SurgVLP SurgCLIP \
-  --sources zeroshot frame_head sequence_head --head-types linear simple \
-  --output-dir results/evaluation/default_fps1
+uv run poe evaluate --annotations assets/annotations/default/annotated_frames.csv --fps 1 \
+  --models HecVL SurgVLP PeskaVLP SurgCLIP SurgMotion300M --sources frame_head sequence_head \
+  --head-types linear simple --class-weights --seeds 1 2 3 --sequence-stages 3 --sequence-layers 8 \
+  --preprocessor letterbox --output-dir results/evaluation/heads
+uv run poe evaluate --annotations assets/annotations/default/annotated_frames.csv --fps 1 \
+  --models HecVL SurgVLP PeskaVLP SurgCLIP --sources zeroshot --preprocessor letterbox \
+  --output-dir results/evaluation/zeroshot
 ```
 
-Head training uses leave-one-surgery-out folds and needs at least three surgeries.
+Head training needs at least three train-split surgeries.
+
+**5. Final test** (each model's best configuration from step 4, trained once on the train split and scored once on the test split)
+
+```sh
+uv run poe evaluate --annotations assets/annotations/default/annotated_frames.csv --protocol test \
+  --selection results/evaluation/heads/metrics.csv results/evaluation/zeroshot/metrics.csv --fps 1 \
+  --models HecVL SurgVLP PeskaVLP SurgCLIP SurgMotion300M --sources zeroshot frame_head sequence_head \
+  --head-types linear simple --class-weights --seeds 1 2 3 --sequence-stages 3 --sequence-layers 8 \
+  --preprocessor letterbox --output-dir results/evaluation/test
+```
+
+This saves the trained heads under `results/models/` and names the best one (ranked on the train split) in `results/models/demo.json`.
+
+**6. Demo** (online recognition on a test surgery in the browser)
+
+```sh
+pnpm -C frontend install && pnpm -C frontend build
+uv run poe demo                    # http://127.0.0.1:8010
+```
+
+See `frontend/README.md` for frontend development.
 
 **Train a single head**
 
 ```sh
 uv run poe train-head --model SurgVLP --annotations assets/annotations/default/annotated_frames.csv \
-  --phase-group default --fps 1 --train-surgeries pat01 pat02 --val-surgeries pat04 \
+  --fps 1 --train-surgeries pat02 pat03 --val-surgeries pat04 \
   --head-type simple --class-weights --output-dir results/finetuning
 ```
 
 **Load a model with a trained head**
 
 ```sh
-uv run poe load-model --model SurgVLP --phase-group default \
-  --head results/finetuning/SurgVLP_native_default_fps1_simple_head.pt
+uv run poe load-model --model SurgVLP --head results/finetuning/SurgVLP_native_default_fps1_simple_head.pt
 ```
 
-**Analyse results** in `notebooks/` (data, embeddings, zero-shot, results and error analysis).
+**Analyse results** in `notebooks/`: data, embeddings, zero-shot and trained heads with the final test.
 
 ## Project structure
 
 ```
 ├── scripts/            # entry points run by poe tasks
 ├── notebooks/          # analysis of outputs in results/
+├── frontend/           # demo UI (Vite, React, Tailwind, shadcn/ui)
+├── docs/adr/           # architecture decision records
 └── src/surgphase/
     ├── config/         # global constants and paths
-    ├── data/           # annotations, phase groups and prompts
+    ├── data/           # annotations, train/test split, phases and prompts
     ├── models/         # model loader, adapters, preprocessors
-    ├── inference/      # encoding, embedding cache, predictor
+    ├── inference/      # encoding, embedding cache, online recognizer
     ├── zeroshot/       # text-prompt classifier
-    ├── finetuning/     # frame and sequence heads, training
-    ├── temporal/       # smoothing and HMM decoding
-    ├── eval/           # metrics, splits, predictions
+    ├── finetuning/     # frame heads, causal TCN head, training
+    ├── temporal/       # online smoothing and HMM filter
+    ├── eval/           # metrics, leave-one-surgery-out folds, predictions
+    ├── demo/           # FastAPI backend for the demo
     └── viz/            # timelines and confusion matrices
 ```
 

@@ -6,7 +6,6 @@ readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "huggingface-hub>=0.14.1,<1.0",
-    "librosa>=0.11.0",
     "matplotlib>=3.11.2",
     "numpy>=1.26.4",
     "pandas>=3.0.6",
@@ -23,6 +22,9 @@ dependencies = [
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.uv]
+default-groups = ["dev", "notebook", "demo"]
+
 [tool.uv.extra-build-dependencies]
 surgvlp = ["setuptools<81"]
 
@@ -31,6 +33,10 @@ surgvlp = { git = "https://github.com/CAMMA-public/SurgVLP.git" }
 surgmotion = { git = "https://github.com/sharifbubuka/SurgMotion.git", rev = "548b3a1f7e5859d4ecb20f4500e67f46238c94ea" }
 
 [dependency-groups]
+demo = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+]
 dev = [
     "ipykernel>=7.4.0",
     "ipywidgets>=8.1.9",

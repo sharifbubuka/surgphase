@@ -1,7 +1,6 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-import librosa
 import numpy as np
 
 from surgphase.config import UNLABELLED
@@ -49,24 +48,25 @@ class PhaseHMM:
             )
         return probabilities
 
-    def viterbi(self, probabilities: np.ndarray) -> np.ndarray:
-        probabilities = self._check(probabilities)
-        return librosa.sequence.viterbi_discriminative(
-            probabilities.T, self.transition, p_state=self.prior, p_init=self.initial
-        ).astype(np.int64)
+    def filter_step(
+        self, belief: np.ndarray, probabilities: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        epsilon = np.finfo(float).tiny
+        log_belief = (
+            np.log(belief + epsilon)
+            + np.log(probabilities + epsilon)
+            - np.log(self.prior + epsilon)
+        )
+        posterior = np.exp(log_belief - log_belief.max())
+        posterior /= posterior.sum()
+        return posterior, posterior @ self.transition
 
     def filter(self, probabilities: np.ndarray) -> np.ndarray:
         probabilities = self._check(probabilities)
-        epsilon = np.finfo(float).tiny
-        log_likelihood = np.log(probabilities + epsilon) - np.log(self.prior + epsilon)
-        posteriors = np.empty_like(log_likelihood)
+        posteriors = np.empty_like(probabilities)
         belief = self.initial
-        for t, frame in enumerate(log_likelihood):
-            log_belief = np.log(belief + epsilon) + frame
-            belief = np.exp(log_belief - log_belief.max())
-            belief /= belief.sum()
-            posteriors[t] = belief
-            belief = belief @ self.transition
+        for t, frame in enumerate(probabilities):
+            posteriors[t], belief = self.filter_step(belief, frame)
         return posteriors
 
 

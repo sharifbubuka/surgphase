@@ -1,13 +1,21 @@
 from .embeddings import embedding_cache_path, load_embeddings, load_or_encode
 from .encoding import encode_sequence
-from .predictor import Predictor
-from .result import PredictionResult
+from .recognizer import (
+    OnlineRecognizer,
+    Recognition,
+    RecognizerSpec,
+    load_recognizer,
+    save_recognizer,
+)
 
 __all__ = [
-    "PredictionResult",
-    "Predictor",
+    "OnlineRecognizer",
+    "Recognition",
+    "RecognizerSpec",
     "embedding_cache_path",
     "encode_sequence",
     "load_embeddings",
     "load_or_encode",
+    "load_recognizer",
+    "save_recognizer",
 ]

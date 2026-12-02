@@ -22,3 +22,10 @@ report_figures/*
 .claude/*/**
 .agents/
 skills-lock.json
+CLAUDE.md
+GLOSSARY.md
+
+# documentation
+PRESENTATION.md
+PROGRESS_REPORT.md
+junk/

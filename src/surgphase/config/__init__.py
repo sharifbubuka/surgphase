@@ -1,6 +1,6 @@
 from pathlib import Path
 
-FPS = [1.0, 15.0]
+FPS = [1.0]
 
 PATIENTS = [
     "pat01",
@@ -9,7 +9,15 @@ PATIENTS = [
     "pat04",
     "pat05",
     "pat06",
-    "pat07"
+    "pat07",
+    "pat08",
+    "pat09",
+    "pat10",
+    "pat11",
+    "pat12",
+    "pat13",
+    "pat14",
+    "pat15",
 ]
 
 MODELS = [
@@ -20,13 +28,6 @@ MODELS = [
     "SurgMotion300M",
     # "SurgMotion1B"
 ]
-
-MERGE_SCHEMES = {
-    "none": [],
-    "P5+P6": [("P5", "P6")],
-    "P3+P4_P5+P6": [("P3", "P4"), ("P5", "P6")],
-    "P2+P3+P4_P5+P6": [("P2", "P3", "P4"), ("P5", "P6")],
-}
 
 PROMPT_STYLES = ["narrative", "descriptive"]
 
@@ -44,7 +45,6 @@ TEMPORAL_METHODS = [
     "moving_median",
     "exponential_moving_average",
     "hmm_filter",
-    "hmm_viterbi",
 ]
 
 HMM_PSEUDOCOUNT = 1.0
@@ -64,6 +64,12 @@ ANNOTATIONS_DIR = ROOT_DIR / "assets/annotations"
 RESULTS_DIR = ROOT_DIR / "results"
 
 EMBEDDINGS_DIR = RESULTS_DIR / "embeddings"
+
+RECOGNIZERS_DIR = RESULTS_DIR / "models"
+
+DEMO_RECOGNIZER_FILE = RECOGNIZERS_DIR / "demo.json"
+
+ANNOTATIONS_FILE = ANNOTATIONS_DIR / "default/annotated_frames.csv"
 
 FRAME_CACHE_DIR = Path("/var/tmp/surgphase/frame_cache")
 
@@ -90,7 +96,6 @@ __all__ = [
     "FPS",
     "PATIENTS",
     "MODELS",
-    "MERGE_SCHEMES",
     "PROMPT_STYLES",
     "ZERO_SHOT_TEMPERATURE",
     "UNLABELLED",
@@ -106,6 +111,9 @@ __all__ = [
     "ANNOTATIONS_DIR",
     "RESULTS_DIR",
     "EMBEDDINGS_DIR",
+    "RECOGNIZERS_DIR",
+    "DEMO_RECOGNIZER_FILE",
+    "ANNOTATIONS_FILE",
     "FRAME_CACHE_DIR",
     "MODEL_WEIGHTS_DIR",
     "MODEL_NUM_FRAMES",

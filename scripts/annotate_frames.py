@@ -22,6 +22,7 @@ class FrameGroup:
     frames_dir: Path
     fps: float
     annotations_path: Path
+    split: str
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,7 @@ def annotate_group(group: FrameGroup, root: Path) -> list[AnnotatedFrame]:
                 sample_rate=group.fps,
                 phase_group=group.annotation_id,
                 phase_id=phase_id,
+                split=group.split,
             )
         )
 
@@ -182,6 +184,12 @@ def main():
         default=ROOT_DIR,
         help="Frame paths in the CSV are written relative to this directory",
     )
+    parser.add_argument(
+        "--test-surgeries",
+        nargs="+",
+        default=[],
+        help="Surgeries reserved for the final test; every other surgery is in the train split",
+    )
     args = parser.parse_args()
 
     values = {
@@ -208,9 +216,13 @@ def main():
             frames_dir=value_at(args.frames_dir, index),
             fps=value_at(args.fps, index),
             annotations_path=value_at(args.annotations, index),
+            split="test" if value_at(args.surgery_id, index) in args.test_surgeries else "train",
         )
         for index in range(group_count)
     ]
+    unknown = set(args.test_surgeries) - {group.surgery_id for group in groups}
+    if unknown:
+        parser.error(f"--test-surgeries not among --surgery-id: {sorted(unknown)}")
     annotate_frames(groups, args.root, args.output)
 
 

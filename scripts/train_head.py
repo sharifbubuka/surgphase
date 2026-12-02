@@ -25,8 +25,6 @@ from surgphase.data import (
     PhaseMapper,
     load_phase_group,
     load_surgeries,
-    merge_phases,
-    parse_merge,
 )
 from surgphase.finetuning import (
     HEAD_TYPES,
@@ -67,14 +65,6 @@ def parse_args() -> argparse.Namespace:
     )
     data = parser.add_argument_group("data")
     data.add_argument("--annotations", type=Path, required=True, help="Annotated frames CSV")
-    data.add_argument(
-        "--merge",
-        nargs="+",
-        type=parse_merge,
-        default=[],
-        metavar="P5+P6",
-        help="Phases to merge into one class, e.g. --merge P5+P6 P2+P3",
-    )
     data.add_argument("--fps", type=float, required=True, help="Sample rate to use")
     data.add_argument(
         "--frames-root",
@@ -87,7 +77,10 @@ def parse_args() -> argparse.Namespace:
     )
     data.add_argument("--val-surgeries", nargs="+", help="Default: the last surgery in the CSV")
     data.add_argument(
-        "--test-surgeries", nargs="+", default=[], help="Evaluated once with the best head"
+        "--test-surgeries",
+        nargs="+",
+        default=[],
+        help="Evaluated once with the best head. Default: the test split of the CSV",
     )
     data.add_argument(
         "--frame-stride", type=int, default=1, help="Use every Nth labelled frame (default: 1)"
@@ -182,18 +175,26 @@ def main() -> int:
         print("SurgMotion needs an even --clip-length (tubelet size 2)", file=sys.stderr)
         return 1
 
-    phase_group = merge_phases(load_phase_group(PHASE_GROUP_FILE), args.merge)
+    phase_group = load_phase_group(PHASE_GROUP_FILE)
     mapper = PhaseMapper(phase_group)
     num_phases = mapper.num_phases()
-    surgeries = load_surgeries(
-        args.annotations, phase_group, args.frames_root, args.fps, merges=args.merge
-    )
+    surgeries = load_surgeries(args.annotations, phase_group, args.frames_root, args.fps)
 
-    surgery_ids = list(surgeries)
+    test_split = [
+        surgery_id for surgery_id, surgery in surgeries.items() if surgery.split == "test"
+    ]
+    surgery_ids = [surgery_id for surgery_id in surgeries if surgery_id not in test_split]
+    args.test_surgeries = args.test_surgeries or test_split
+    reserved = (set(args.train_surgeries or []) | set(args.val_surgeries or [])) & set(test_split)
+    if reserved:
+        print(
+            f"Test-split surgeries cannot be used for training: {sorted(reserved)}", file=sys.stderr
+        )
+        return 1
     val_surgeries = args.val_surgeries or surgery_ids[-1:]
     held_out = set(val_surgeries) | set(args.test_surgeries)
     train_surgeries = args.train_surgeries or [s for s in surgery_ids if s not in held_out]
-    unknown = (set(train_surgeries) | held_out) - set(surgery_ids)
+    unknown = (set(train_surgeries) | held_out) - set(surgeries)
     if unknown:
         print(
             f"Surgeries not in the CSV: {sorted(unknown)} (available: {surgery_ids})",

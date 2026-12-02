@@ -13,13 +13,12 @@ class SequenceHeadConfig:
     num_layers: int = 10
     hidden_dim: int = 64
     dropout: float = 0.5
-    causal: bool = True
 
 
 class DilatedResidualLayer(nn.Module):
-    def __init__(self, dilation: int, channels: int, dropout: float, causal: bool):
+    def __init__(self, dilation: int, channels: int, dropout: float):
         super().__init__()
-        self.padding = (2 * dilation, 0) if causal else (dilation, dilation)
+        self.padding = (2 * dilation, 0)
         self.conv = nn.Conv1d(channels, channels, kernel_size=3, dilation=dilation)
         self.mix = nn.Conv1d(channels, channels, kernel_size=1)
         self.dropout = nn.Dropout(dropout)
@@ -34,7 +33,7 @@ class SingleStage(nn.Module):
         self.input = nn.Conv1d(in_channels, config.hidden_dim, kernel_size=1)
         self.layers = nn.Sequential(
             *(
-                DilatedResidualLayer(2**i, config.hidden_dim, config.dropout, config.causal)
+                DilatedResidualLayer(2**i, config.hidden_dim, config.dropout)
                 for i in range(config.num_layers)
             )
         )

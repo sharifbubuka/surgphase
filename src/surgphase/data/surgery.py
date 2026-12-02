@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +17,7 @@ class Surgery:
     fps: float
     frame_paths: tuple[Path, ...]
     labels: np.ndarray
+    split: str
 
     @property
     def labelled(self) -> np.ndarray:
@@ -29,7 +30,7 @@ def load_surgeries(
     frames_root: str | Path,
     fps: float,
     surgery_ids: str | Iterable[str] | None = None,
-    merges: Iterable[Sequence[str]] = (),
+    split: str | None = None,
 ) -> dict[str, Surgery]:
     mapper = PhaseMapper(phase_group)
     frames = load_annotated_frames(
@@ -37,12 +38,12 @@ def load_surgeries(
         surgery_id=surgery_ids,
         sample_rate=fps,
         phase_groups=mapper.phase_group.id,
-        merges=merges,
+        split=split,
     )
     if not frames:
         raise ValueError(
-            f"No frames at fps={fps:g} for phase group {mapper.phase_group.id!r} "
-            f"in {annotations_file}"
+            f"No frames at fps={fps:g} for phase group {mapper.phase_group.id!r}"
+            f"{'' if split is None else f' in split {split!r}'} in {annotations_file}"
         )
     by_surgery = defaultdict(list)
     for frame in frames:
@@ -51,6 +52,9 @@ def load_surgeries(
     surgeries = {}
     for surgery_id in sorted(by_surgery):
         ordered = sorted(by_surgery[surgery_id], key=lambda frame: frame_index(frame.path))
+        splits = {frame.split for frame in ordered}
+        if len(splits) != 1:
+            raise ValueError(f"{surgery_id} has frames in several splits: {sorted(splits)}")
         surgeries[surgery_id] = Surgery(
             id=surgery_id,
             fps=float(fps),
@@ -64,5 +68,6 @@ def load_surgeries(
                 ],
                 dtype=np.int64,
             ),
+            split=splits.pop(),
         )
     return surgeries

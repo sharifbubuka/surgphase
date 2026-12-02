@@ -1,6 +1,5 @@
 import json
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -21,7 +20,6 @@ class Phase:
     id: str
     order: int
     name: str
-    members: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -59,7 +57,6 @@ def load_phase_group(
             id=phase_id,
             order=phase_data["order"],
             name=phase_data["name"],
-            members=(phase_id,),
         )
 
     return PhaseGroup(
@@ -82,34 +79,6 @@ def load_prompts(file_path: str | Path) -> dict[str, Prompts]:
         )
         for phase_id, styles in prompts_data.items()
     }
-
-
-def merge_phases(phase_group: PhaseGroup, merges: Iterable[Sequence[str]]) -> PhaseGroup:
-    merges = [tuple(ids) for ids in merges]
-    if not merges:
-        return phase_group
-    if any(len(ids) < 2 for ids in merges):
-        raise ValueError(f"each merge needs at least two phase ids, got {merges}")
-    merged_ids = [phase_id for ids in merges for phase_id in ids]
-    unknown = set(merged_ids) - set(phase_group.phases)
-    if unknown:
-        raise ValueError(f"unknown phase ids {sorted(unknown)} in {phase_group.id!r}")
-    if len(merged_ids) != len(set(merged_ids)):
-        raise ValueError(f"a phase id appears in more than one merge: {merges}")
-
-    absorbed = {phase_id for ids in merges for phase_id in ids[1:]}
-    members = {ids[0]: ids for ids in merges}
-    phases = {
-        pid: replace(phase, members=members.get(pid, phase.members))
-        for pid, phase in phase_group.phases.items()
-        if pid not in absorbed
-    }
-    label = "_".join("+".join(ids) for ids in merges)
-    return replace(phase_group, name=f"{phase_group.name}_{label}", phases=phases)
-
-
-def parse_merge(text: str) -> tuple[str, ...]:
-    return tuple(text.split("+"))
 
 
 def ordered_phases(phase_group: PhaseGroup) -> list[Phase]:

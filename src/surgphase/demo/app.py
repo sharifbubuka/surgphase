@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -8,12 +9,33 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from surgphase.config import MODEL_WEIGHTS_DIR, PHASE_GROUP_FILE, ROOT_DIR
-from surgphase.data import load_phase_group, load_surgeries, ordered_phases
+from surgphase.config import (
+    EMBEDDINGS_DIR,
+    HMM_PSEUDOCOUNT,
+    INTERRUPTION_F_BETA,
+    INTERRUPTION_PROMPTS_FILE,
+    MODEL_WEIGHTS_DIR,
+    PHASE_GROUP_FILE,
+    ROOT_DIR,
+)
+from surgphase.data import (
+    interruption_mask,
+    load_interruptions,
+    load_phase_group,
+    load_surgeries,
+    ordered_phases,
+)
 from surgphase.demo.session import RecognitionSession
-from surgphase.inference import OnlineRecognizer, load_recognizer
-from surgphase.models import find_weights, load_model
+from surgphase.inference import OnlineRecognizer, load_or_encode, load_recognizer
+from surgphase.models import BaseVisionLanguageModel, find_weights, load_model
+from surgphase.temporal import HMM_METHODS, Decoding, PhaseHMM
 from surgphase.viz import phase_colors
+from surgphase.zeroshot import (
+    calibrate_threshold,
+    interruption_classifier,
+    interruption_scores,
+    load_interruption_prompts,
+)
 
 
 def resolve_recognizer(demo_file: str | Path) -> Path:
@@ -28,20 +50,61 @@ def create_app(
     videos_dir: str | Path,
     device: str,
     frontend_dir: str | Path | None = None,
+    decoding: Decoding | None = None,
 ) -> FastAPI:
     spec, heads, hmm = load_recognizer(recognizer_dir, device)
+    if decoding is not None:
+        spec = replace(spec, decoding=decoding)
     phase_group = load_phase_group(PHASE_GROUP_FILE)
     phases = ordered_phases(phase_group)
     if tuple(phase.id for phase in phases) != spec.phase_ids:
         raise ValueError(f"recognizer phases {spec.phase_ids} differ from {PHASE_GROUP_FILE}")
     surgeries = load_surgeries(annotations_file, phase_group, frames_root, spec.fps, split="test")
+    train = load_surgeries(annotations_file, phase_group, frames_root, spec.fps, split="train")
+    if spec.decoding.method in HMM_METHODS and hmm is None:
+        hmm = PhaseHMM.fit(
+            [surgery.labels for surgery in train.values()], len(phases), HMM_PSEUDOCOUNT
+        )
     encoder = load_model(
         spec.encoding.model,
         device,
         find_weights(MODEL_WEIGHTS_DIR, spec.encoding.model),
         spec.encoding.preprocessor,
     )
-    recognizer = OnlineRecognizer(encoder, spec, heads, hmm)
+    classifier, threshold = None, 0.0
+    if spec.decoding.hold_interruptions:
+        if not isinstance(encoder, BaseVisionLanguageModel):
+            raise ValueError(f"{spec.encoding.model} has no text encoder to detect interruptions")
+        classifier = interruption_classifier(
+            encoder, load_interruption_prompts(INTERRUPTION_PROMPTS_FILE)
+        )
+        threshold = calibrate_threshold(
+            [
+                interruption_scores(
+                    encoder,
+                    load_or_encode(
+                        EMBEDDINGS_DIR,
+                        spec.encoding,
+                        surgery,
+                        lambda: encoder,
+                        spec.encoding.batch_size,
+                        0,
+                    ),
+                    classifier,
+                )
+                for surgery in train.values()
+            ],
+            [
+                interruption_mask(
+                    load_interruptions(Path(annotations_file).parent / f"{surgery.id}.json"),
+                    len(surgery.labels),
+                    surgery.fps,
+                )
+                for surgery in train.values()
+            ],
+            INTERRUPTION_F_BETA,
+        )
+    recognizer = OnlineRecognizer(encoder, spec, heads, hmm, classifier, threshold)
     in_use = asyncio.Lock()
     ids = [phase.id for phase in phases]
     colors = phase_colors(len(ids), neutral_phase=None)
@@ -62,10 +125,7 @@ def create_app(
             "source": spec.source,
             "variant": spec.variant,
             "seeds": list(spec.seeds),
-            "decoding": {
-                "method": spec.decoding.method,
-                "window_seconds": spec.decoding.window_seconds,
-            },
+            "decoding": asdict(spec.decoding),
             "fps": spec.fps,
             "selection_f1_macro": spec.selection_f1_macro,
             "train_surgeries": list(spec.train_surgeries),

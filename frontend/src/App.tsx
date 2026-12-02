@@ -21,9 +21,15 @@ const SPEEDS = [1, 5, 20]
 const BUDGET_MS = 1000
 
 function describeDecoding(config: DemoConfig) {
-  const { method, window_seconds } = config.decoding
-  const name = method.replaceAll('_', ' ')
-  return window_seconds === null ? name : `${name}, ${window_seconds} s window`
+  const { method, window_seconds, dwell_seconds, forward_only, hold_interruptions, strict_order } =
+    config.decoding
+  const parts = [method.replaceAll('_', ' ')]
+  if (window_seconds !== null) parts.push(`${window_seconds} s window`)
+  if (dwell_seconds !== null) parts.push(`${dwell_seconds} s dwell`)
+  if (forward_only) parts.push('forward only')
+  if (strict_order) parts.push('phases in strict order')
+  if (hold_interruptions) parts.push('holds through camera interruptions')
+  return parts.join(', ')
 }
 
 export default function App() {
@@ -249,6 +255,11 @@ export default function App() {
                   {formatSeconds(latest ? latest.index + 1 : 0)} / {formatSeconds(total)}
                 </div>
               </div>
+              {latest?.interrupted && (
+                <div className="col-span-3 text-xs font-medium text-amber-600">
+                  Camera interrupted, holding {currentPhase?.name}
+                </div>
+              )}
               {showGroundTruth && truthAtCursor !== undefined && (
                 <div className="col-span-3 text-xs text-muted-foreground">
                   Ground truth: {phases[truthAtCursor]?.name}

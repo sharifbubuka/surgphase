@@ -14,6 +14,7 @@ class FrameResult:
     probabilities: list[float]
     smoothed: list[float]
     warming_up: bool
+    interrupted: bool
     latency_ms: float
 
     def to_message(self) -> dict:
@@ -46,5 +47,6 @@ class RecognitionSession:
             probabilities=recognition.probabilities.round(4).tolist(),
             smoothed=recognition.smoothed.round(4).tolist(),
             warming_up=recognition.warming_up,
+            interrupted=recognition.interrupted,
             latency_ms=round((time.perf_counter() - start) * 1000, 1),
         )

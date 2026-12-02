@@ -13,6 +13,7 @@ from surgphase.finetuning.head import PhaseHead, load_head, save_head
 from surgphase.finetuning.sequence_head import SequenceHead
 from surgphase.models.base import BaseVideoEncoder
 from surgphase.temporal import Decoding, OnlineDecoder, PhaseHMM
+from surgphase.zeroshot.interruptions import detect_interruptions
 
 RECOGNIZER_FILE = "recognizer.json"
 HMM_FILE = "hmm.npz"
@@ -95,6 +96,7 @@ class Recognition:
     smoothed: np.ndarray
     phase_index: int
     warming_up: bool
+    interrupted: bool
 
 
 class OnlineRecognizer:
@@ -104,12 +106,18 @@ class OnlineRecognizer:
         spec: RecognizerSpec,
         heads: Sequence[PhaseHead | SequenceHead],
         hmm: PhaseHMM | None,
+        interruption_classifier: torch.Tensor | None = None,
+        interruption_threshold: float = 0.0,
     ):
         if encoder.name != spec.encoding.model:
             raise ValueError(f"encoder {encoder.name} does not match {spec.encoding.model}")
         self.encoder = encoder
         self.spec = spec
         self.heads = [head.to(encoder.device).eval() for head in heads]
+        if spec.decoding.hold_interruptions and interruption_classifier is None:
+            raise ValueError("holding interruptions needs an interruption classifier")
+        self.interruption_classifier = interruption_classifier
+        self.interruption_threshold = interruption_threshold
         self.decoder = OnlineDecoder(spec.decoding, spec.fps, hmm)
         self.history = (spec.encoding.clip_length - 1) * spec.encoding.clip_stride + 1
         self.offsets = (
@@ -144,11 +152,21 @@ class OnlineRecognizer:
             ]
         probabilities = torch.stack([item.softmax(dim=0) for item in logits]).mean(dim=0)
         probabilities = probabilities.cpu().numpy().astype(np.float64)
-        phase_index = self.decoder.update(probabilities)
+        interrupted = self.interruption_classifier is not None and bool(
+            detect_interruptions(
+                self.encoder,
+                embedding.unsqueeze(0).to(self.encoder.device),
+                self.interruption_classifier,
+                self.interruption_threshold,
+            )[0]
+        )
+        phase_index = self.decoder.update(probabilities, interrupted)
+        smoothed = probabilities if self.decoder.smoothed is None else self.decoder.smoothed
         return Recognition(
             index=self.index,
             probabilities=probabilities,
-            smoothed=self.decoder.smoothed,
+            smoothed=smoothed,
             phase_index=phase_index,
+            interrupted=interrupted,
             warming_up=self.index + 1 < self.spec.encoding.clip_length,
         )

@@ -11,7 +11,14 @@ export type DemoConfig = {
   source: string
   variant: string
   seeds: number[]
-  decoding: { method: string; window_seconds: number | null }
+  decoding: {
+    method: string
+    window_seconds: number | null
+    dwell_seconds: number | null
+    forward_only: boolean
+    hold_interruptions: boolean
+    strict_order: boolean
+  }
   fps: number
   selection_f1_macro: number
   train_surgeries: string[]
@@ -33,6 +40,7 @@ export type Recognition = {
   probabilities: number[]
   smoothed: number[]
   warming_up: boolean
+  interrupted: boolean
   latency_ms: number
 }
 

@@ -22,6 +22,10 @@ cmd = "python scripts/encode_frames.py"
 cmd = "python scripts/evaluate.py"
 # uv run poe evaluate --annotations assets/annotations/default/annotated_frames.csv --fps 1 --models SurgVLP SurgCLIP --sources zeroshot frame_head sequence_head --head-types linear simple --output-dir results/evaluation/heads
 
+[tasks.rescore]
+cmd = "python scripts/rescore.py"
+# uv run poe rescore --loso-dir results/evaluation/heads --test-dir results/evaluation/test --models HecVL SurgVLP PeskaVLP SurgCLIP SurgMotion300M --fps 1 --output-dir results/evaluation/ladder/heads
+
 [tasks.demo]
 cmd = "python scripts/demo.py"
 # uv run poe demo --port 8010

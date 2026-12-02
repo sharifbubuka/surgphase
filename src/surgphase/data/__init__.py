@@ -7,6 +7,7 @@ from .frames import (
     load_annotated_frames,
     save_annotated_frames,
 )
+from .interruptions import interruption_mask, load_interruptions
 from .phase_mapper import PhaseMapper
 from .phases import (
     Phase,
@@ -31,7 +32,9 @@ __all__ = [
     "SPLITS",
     "Surgery",
     "frame_index",
+    "interruption_mask",
     "load_annotated_frames",
+    "load_interruptions",
     "load_phase_group",
     "load_prompts",
     "load_surgeries",

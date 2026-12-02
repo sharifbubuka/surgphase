@@ -28,6 +28,8 @@ MODELS = [
     # "SurgMotion1B"
 ]
 
+VISION_LANGUAGE_MODELS = ["HecVL", "SurgVLP", "PeskaVLP", "SurgCLIP"]
+
 PROMPT_STYLES = ["narrative", "descriptive"]
 
 ZERO_SHOT_TEMPERATURE = 0.01
@@ -100,6 +102,7 @@ __all__ = [
     "FPS",
     "PATIENTS",
     "MODELS",
+    "VISION_LANGUAGE_MODELS",
     "PROMPT_STYLES",
     "ZERO_SHOT_TEMPERATURE",
     "UNLABELLED",

@@ -58,11 +58,14 @@ def decode(
 
 
 class PhaseDecision:
-    def __init__(self, dwell: int = 1, forward_only: bool = False):
+    def __init__(self, dwell: int = 1, forward_only: bool = False, strict_order: bool = False):
         if dwell < 1:
             raise ValueError(f"dwell must be >= 1, got {dwell}")
+        if forward_only and strict_order:
+            raise ValueError("strict_order already moves forward only; set one of the two")
         self.dwell = dwell
         self.forward_only = forward_only
+        self.strict_order = strict_order
         self.reset()
 
     def reset(self) -> None:
@@ -72,6 +75,8 @@ class PhaseDecision:
 
     def update(self, probabilities: np.ndarray) -> int:
         probabilities = np.asarray(probabilities, dtype=float)
+        if self.strict_order:
+            return self._step_in_order(int(probabilities.argmax()))
         if self.forward_only and self.current is not None:
             probabilities = np.where(
                 np.arange(len(probabilities)) >= self.current, probabilities, -np.inf
@@ -88,9 +93,25 @@ class PhaseDecision:
                 self.current, self.candidate, self.count = top, None, 0
         return self.current
 
+    def _step_in_order(self, top: int) -> int:
+        if self.current is None:
+            self.current = FIRST_PHASE
+        if top > self.current:
+            self.count += 1
+            if self.count >= self.dwell:
+                self.current, self.count = self.current + 1, 0
+        else:
+            self.count = 0
+        return self.current
 
-def decide(probabilities: np.ndarray, dwell: int = 1, forward_only: bool = False) -> np.ndarray:
-    decision = PhaseDecision(dwell, forward_only)
+
+def decide(
+    probabilities: np.ndarray,
+    dwell: int = 1,
+    forward_only: bool = False,
+    strict_order: bool = False,
+) -> np.ndarray:
+    decision = PhaseDecision(dwell, forward_only, strict_order)
     return np.array([decision.update(frame) for frame in probabilities], dtype=int)
 
 
@@ -110,6 +131,7 @@ class Decoding:
     dwell_seconds: float | None = None
     forward_only: bool = False
     hold_interruptions: bool = False
+    strict_order: bool = False
 
     def window(self, fps: float) -> int | None:
         if self.window_seconds is None:
@@ -134,7 +156,7 @@ class Decoding:
         interrupted: np.ndarray | None = None,
     ) -> np.ndarray:
         if not self.hold_interruptions:
-            return decide(self.smooth(probabilities, fps, hmm), self.dwell(fps), self.forward_only)
+            return self._decide(self.smooth(probabilities, fps, hmm), fps)
         if interrupted is None:
             raise ValueError("hold_interruptions needs an interrupted mask")
         interrupted = np.asarray(interrupted, dtype=bool)
@@ -145,8 +167,10 @@ class Decoding:
         if interrupted.all():
             return np.full(len(probabilities), FIRST_PHASE, dtype=int)
         kept = probabilities[~interrupted]
-        labels = decide(self.smooth(kept, fps, hmm), self.dwell(fps), self.forward_only)
-        return hold(labels, interrupted)
+        return hold(self._decide(self.smooth(kept, fps, hmm), fps), interrupted)
+
+    def _decide(self, smoothed: np.ndarray, fps: float) -> np.ndarray:
+        return decide(smoothed, self.dwell(fps), self.forward_only, self.strict_order)
 
 
 class OnlineSmoother:
@@ -184,7 +208,9 @@ class OnlineDecoder:
     def __init__(self, decoding: Decoding, fps: float, hmm: PhaseHMM | None = None):
         self.decoding = decoding
         self.smoother = OnlineSmoother(decoding, fps, hmm)
-        self.decision = PhaseDecision(decoding.dwell(fps), decoding.forward_only)
+        self.decision = PhaseDecision(
+            decoding.dwell(fps), decoding.forward_only, decoding.strict_order
+        )
         self.reset()
 
     def reset(self) -> None:

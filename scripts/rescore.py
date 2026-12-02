@@ -14,6 +14,7 @@ from surgphase.config import (
     ANNOTATIONS_FILE,
     EMBEDDINGS_DIR,
     HMM_PSEUDOCOUNT,
+    INTERRUPTION_F_BETA,
     INTERRUPTION_PROMPTS_FILE,
     MODEL_WEIGHTS_DIR,
     MODELS,
@@ -38,8 +39,9 @@ from surgphase.inference import load_or_encode
 from surgphase.models import default_device, find_weights, load_model
 from surgphase.temporal import Decoding, PhaseHMM, decodings, leave_one_out_hmms
 from surgphase.zeroshot import (
-    detect_interruptions,
+    calibrate_threshold,
     interruption_classifier,
+    interruption_scores,
     load_interruption_prompts,
 )
 
@@ -217,6 +219,21 @@ def ladder(
         steps.append(("3_hold", replace(forward, dwell_seconds=dwell, hold_interruptions=True)))
         hard = replace(hard, hold_interruptions=True)
     steps.append(("ablation_hard_forward", hard))
+    holds = [False, True] if loso_detected is not None else [False]
+    strict = {
+        candidate: run("strict", candidate)
+        for candidate in (
+            replace(best, dwell_seconds=seconds, strict_order=True, hold_interruptions=held)
+            for seconds in dwell_seconds
+            for held in holds
+        )
+    }
+    steps.append(
+        (
+            "4_strict_order",
+            max(strict, key=lambda decoding: mean_metrics(strict[decoding]).f1_macro),
+        )
+    )
     return steps, [row for step, decoding in steps for row in run(step, decoding)]
 
 
@@ -269,8 +286,8 @@ def main() -> int:
             return None
         model = encoder(spec.model, spec.preprocessor)
         classifier = interruption_classifier(model, interruption_prompts)
-        return {
-            surgery_id: detect_interruptions(
+        scores = {
+            surgery_id: interruption_scores(
                 model,
                 load_or_encode(
                     args.cache_dir,
@@ -283,6 +300,24 @@ def main() -> int:
                 classifier,
             )
             for surgery_id, surgery in {**train, **test}.items()
+        }
+
+        def threshold(calibration_ids: list[str]) -> float:
+            return calibrate_threshold(
+                [scores[s] for s in calibration_ids],
+                [labelled[s] for s in calibration_ids],
+                INTERRUPTION_F_BETA,
+            )
+
+        test_threshold = threshold(list(train))
+        return {
+            surgery_id: scores[surgery_id]
+            > (
+                threshold([s for s in train if s != surgery_id])
+                if surgery_id in train
+                else test_threshold
+            )
+            for surgery_id in scores
         }
 
     metrics, detector, seen_detectors = [], [], set()
@@ -339,7 +374,11 @@ def main() -> int:
         }
         metrics.extend(identity | row for row in rows)
         dwell = dict(steps)["2_dwell"].dwell_seconds
-        print(f"{file.relative}: smoothing {dict(steps)['0_smoothing']}, dwell {dwell:g}s")
+        strict = dict(steps)["4_strict_order"]
+        print(
+            f"{file.relative}: smoothing {dict(steps)['0_smoothing']}, dwell {dwell:g}s, "
+            f"strict order dwell {strict.dwell_seconds:g}s hold {strict.hold_interruptions}"
+        )
 
     pd.DataFrame(metrics).to_csv(args.output_dir / "metrics.csv", index=False)
     pd.DataFrame(detector).to_csv(args.output_dir / "detector.csv", index=False)

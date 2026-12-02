@@ -61,6 +61,8 @@ PROMPTS_FILE = ROOT_DIR / "assets/prompts/default.json"
 
 INTERRUPTION_PROMPTS_FILE = ROOT_DIR / "assets/prompts/interruption.json"
 
+INTERRUPTION_F_BETA = 0.5
+
 VIDEOS_DIR = ROOT_DIR / "assets/videos"
 
 FRAMES_DIR = ROOT_DIR / "assets/frames"
@@ -115,6 +117,7 @@ __all__ = [
     "PHASE_GROUP_FILE",
     "PROMPTS_FILE",
     "INTERRUPTION_PROMPTS_FILE",
+    "INTERRUPTION_F_BETA",
     "VIDEOS_DIR",
     "FRAMES_DIR",
     "ANNOTATIONS_DIR",

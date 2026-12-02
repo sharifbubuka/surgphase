@@ -34,7 +34,7 @@ from surgphase.data import (
     load_phase_group,
     load_surgeries,
 )
-from surgphase.eval import F1Macro, load_predictions, score
+from surgphase.eval import F1Macro, load_predictions, save_predictions, score
 from surgphase.inference import load_or_encode
 from surgphase.models import default_device, find_weights, load_model
 from surgphase.temporal import Decoding, PhaseHMM, decodings, leave_one_out_hmms
@@ -64,7 +64,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Rescore saved per-frame predictions with the decoder ladder "
         "(best smoothing, left-to-right HMM, dwell rule, interruption hold, hard forward rule). "
-        "Writes <output-dir>/metrics.csv, <output-dir>/detector.csv and <output-dir>/run.json."
+        "Writes <output-dir>/metrics.csv, <output-dir>/detector.csv, <output-dir>/run.json and "
+        "the detected interruptions per encoding under <output-dir>/interruptions."
     )
     parser.add_argument("--annotations", type=Path, default=ANNOTATIONS_FILE)
     parser.add_argument("--interruptions-dir", type=Path, default=ANNOTATIONS_DIR / "default")
@@ -333,6 +334,10 @@ def main() -> int:
         detected = detected_interruptions(file.spec)
         if detected is not None and file.spec not in seen_detectors:
             seen_detectors.add(file.spec)
+            save_predictions(
+                args.output_dir / "interruptions" / file.relative.parent.parent / "detected.npz",
+                detected,
+            )
             detector.extend(
                 {"preprocessor": file.spec.preprocessor, "clip_length": file.spec.clip_length}
                 | row

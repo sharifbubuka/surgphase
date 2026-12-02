@@ -48,6 +48,8 @@ TEMPORAL_METHODS = [
 
 HMM_PSEUDOCOUNT = 1.0
 
+BOUNDARY_TOLERANCE_SECONDS = 60.0
+
 ROOT_DIR = Path(__file__).parent.parent.parent.parent
 
 PHASE_GROUP_FILE = ROOT_DIR / "assets/phases/default.json"
@@ -102,6 +104,7 @@ __all__ = [
     "SMOOTHING_SECONDS",
     "TEMPORAL_METHODS",
     "HMM_PSEUDOCOUNT",
+    "BOUNDARY_TOLERANCE_SECONDS",
     "ROOT_DIR",
     "PHASE_GROUP_FILE",
     "PROMPTS_FILE",

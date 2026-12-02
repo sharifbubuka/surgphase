@@ -19,8 +19,9 @@ logger = logging.getLogger(__name__)
 
 SelectMetric = Literal["f1_macro", "accuracy", "loss"]
 SEQUENCE_METRICS = (
-    "transition_error",
-    "temporal_stability",
+    "false_switch_rate",
+    "boundary_delay",
+    "missed_boundaries",
     "edit_score",
     "f1_at_10",
     "f1_at_25",
@@ -113,14 +114,16 @@ def evaluate(
         preds = logits.argmax(dim=1).numpy()
         total_loss += loss_fn(logits, labels).item() * len(labels)
         total += len(labels)
-        per_surgery[surgery_id] = compute_metrics(labels.numpy(), preds)
+        per_surgery[surgery_id] = compute_metrics(labels.numpy(), preds, sequence.fps)
         all_true.append(labels.numpy())
         all_pred.append(preds)
 
     overall = replace(
-        compute_metrics(np.concatenate(all_true), np.concatenate(all_pred)),
+        compute_metrics(
+            np.concatenate(all_true), np.concatenate(all_pred), next(iter(split.values())).fps
+        ),
         **{
-            key: float(np.mean([getattr(metrics, key) for metrics in per_surgery.values()]))
+            key: float(np.nanmean([getattr(metrics, key) for metrics in per_surgery.values()]))
             for key in SEQUENCE_METRICS
         },
     )

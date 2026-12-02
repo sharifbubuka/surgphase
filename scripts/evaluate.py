@@ -363,7 +363,7 @@ def evaluate_predictions(
                     fps,
                     prediction,
                     decoding,
-                    score(surgery.labels, labels),
+                    score(surgery.labels, labels, surgery.fps),
                     file,
                 )
             )

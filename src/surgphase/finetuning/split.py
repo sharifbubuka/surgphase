@@ -11,6 +11,7 @@ from surgphase.data.surgery import Surgery
 class LabelledSequence:
     embeddings: torch.Tensor
     labels: torch.Tensor
+    fps: float
 
     def __post_init__(self):
         if len(self.embeddings) != len(self.labels):
@@ -27,11 +28,13 @@ def labelled_frames(
     surgery: Surgery, embeddings: torch.Tensor, frame_stride: int = 1
 ) -> LabelledSequence:
     keep = np.flatnonzero(surgery.labelled)[::frame_stride]
-    return LabelledSequence(embeddings[keep], torch.from_numpy(surgery.labels[keep]))
+    return LabelledSequence(
+        embeddings[keep], torch.from_numpy(surgery.labels[keep]), surgery.fps / frame_stride
+    )
 
 
 def full_sequence(surgery: Surgery, embeddings: torch.Tensor) -> LabelledSequence:
-    return LabelledSequence(embeddings, torch.from_numpy(surgery.labels))
+    return LabelledSequence(embeddings, torch.from_numpy(surgery.labels), surgery.fps)
 
 
 def frame_split(

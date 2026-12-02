@@ -51,7 +51,7 @@ def parse_timestamp(value: str) -> float:
 
 def load_annotations(path: Path) -> tuple[list[PhaseInterval], list[float]]:
     with path.open(encoding="utf-8") as file:
-        records = json.load(file)
+        records = json.load(file)["phases"]
 
     intervals = []
 

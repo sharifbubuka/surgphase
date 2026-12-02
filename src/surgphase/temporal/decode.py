@@ -13,7 +13,16 @@ from surgphase.temporal.smoothing import (
 )
 
 WINDOWED_METHODS = ("moving_average", "moving_median", "exponential_moving_average")
-HMM_METHODS = ("hmm_filter",)
+HMM_METHODS = ("hmm_filter", "hmm_forward")
+FIRST_PHASE = 0
+
+
+def _method_hmm(method: str, hmm: PhaseHMM | None) -> PhaseHMM | None:
+    if method not in HMM_METHODS:
+        return None
+    if hmm is None:
+        raise ValueError(f"{method} needs a fitted PhaseHMM")
+    return hmm.left_to_right() if method == "hmm_forward" else hmm
 
 
 def smooth(
@@ -26,8 +35,7 @@ def smooth(
         raise ValueError(f"method must be one of {TEMPORAL_METHODS}, got {method!r}")
     if method in WINDOWED_METHODS and window is None:
         raise ValueError(f"{method} needs a window")
-    if method in HMM_METHODS and hmm is None:
-        raise ValueError(f"{method} needs a fitted PhaseHMM")
+    method_hmm = _method_hmm(method, hmm)
 
     if method == "none":
         return probabilities
@@ -37,7 +45,7 @@ def smooth(
         return moving_median(probabilities, window)
     if method == "exponential_moving_average":
         return exponential_moving_average(probabilities, window)
-    return hmm.filter(probabilities)
+    return method_hmm.filter(probabilities)
 
 
 def decode(
@@ -49,15 +57,69 @@ def decode(
     return smooth(probabilities, method, window, hmm).argmax(axis=1)
 
 
+class PhaseDecision:
+    def __init__(self, dwell: int = 1, forward_only: bool = False):
+        if dwell < 1:
+            raise ValueError(f"dwell must be >= 1, got {dwell}")
+        self.dwell = dwell
+        self.forward_only = forward_only
+        self.reset()
+
+    def reset(self) -> None:
+        self.current: int | None = None
+        self.candidate: int | None = None
+        self.count = 0
+
+    def update(self, probabilities: np.ndarray) -> int:
+        probabilities = np.asarray(probabilities, dtype=float)
+        if self.forward_only and self.current is not None:
+            probabilities = np.where(
+                np.arange(len(probabilities)) >= self.current, probabilities, -np.inf
+            )
+        top = int(probabilities.argmax())
+        if self.current is None:
+            self.current = top
+        elif top == self.current:
+            self.candidate, self.count = None, 0
+        else:
+            self.count = self.count + 1 if top == self.candidate else 1
+            self.candidate = top
+            if self.count >= self.dwell:
+                self.current, self.candidate, self.count = top, None, 0
+        return self.current
+
+
+def decide(probabilities: np.ndarray, dwell: int = 1, forward_only: bool = False) -> np.ndarray:
+    decision = PhaseDecision(dwell, forward_only)
+    return np.array([decision.update(frame) for frame in probabilities], dtype=int)
+
+
+def hold(labels: np.ndarray, interrupted: np.ndarray) -> np.ndarray:
+    held = np.full(len(interrupted), FIRST_PHASE, dtype=int)
+    kept = np.flatnonzero(~interrupted)
+    held[kept] = labels
+    last = np.maximum.accumulate(np.where(~interrupted, np.arange(len(interrupted)), -1))
+    held[interrupted] = np.where(last[interrupted] >= 0, held[last[interrupted]], FIRST_PHASE)
+    return held
+
+
 @dataclass(frozen=True)
 class Decoding:
     method: str
     window_seconds: float | None = None
+    dwell_seconds: float | None = None
+    forward_only: bool = False
+    hold_interruptions: bool = False
 
     def window(self, fps: float) -> int | None:
         if self.window_seconds is None:
             return None
         return max(1, round(self.window_seconds * fps))
+
+    def dwell(self, fps: float) -> int:
+        if self.dwell_seconds is None:
+            return 1
+        return max(1, round(self.dwell_seconds * fps))
 
     def smooth(
         self, probabilities: np.ndarray, fps: float, hmm: PhaseHMM | None = None
@@ -65,18 +127,33 @@ class Decoding:
         return smooth(probabilities, self.method, self.window(fps), hmm)
 
     def apply(
-        self, probabilities: np.ndarray, fps: float, hmm: PhaseHMM | None = None
+        self,
+        probabilities: np.ndarray,
+        fps: float,
+        hmm: PhaseHMM | None = None,
+        interrupted: np.ndarray | None = None,
     ) -> np.ndarray:
-        return decode(probabilities, self.method, self.window(fps), hmm)
+        if not self.hold_interruptions:
+            return decide(self.smooth(probabilities, fps, hmm), self.dwell(fps), self.forward_only)
+        if interrupted is None:
+            raise ValueError("hold_interruptions needs an interrupted mask")
+        interrupted = np.asarray(interrupted, dtype=bool)
+        if interrupted.shape != (len(probabilities),):
+            raise ValueError(
+                f"interrupted {interrupted.shape} does not match {probabilities.shape}"
+            )
+        if interrupted.all():
+            return np.full(len(probabilities), FIRST_PHASE, dtype=int)
+        kept = probabilities[~interrupted]
+        labels = decide(self.smooth(kept, fps, hmm), self.dwell(fps), self.forward_only)
+        return hold(labels, interrupted)
 
 
 class OnlineSmoother:
     def __init__(self, decoding: Decoding, fps: float, hmm: PhaseHMM | None = None):
-        if decoding.method in HMM_METHODS and hmm is None:
-            raise ValueError(f"{decoding.method} needs a fitted PhaseHMM")
         self.decoding = decoding
         self.window = decoding.window(fps)
-        self.hmm = hmm
+        self.hmm = _method_hmm(decoding.method, hmm)
         self.reset()
 
     def reset(self) -> None:
@@ -101,6 +178,29 @@ class OnlineSmoother:
             return posterior
         self.recent.append(probabilities)
         return smooth(np.stack(self.recent), method, self.window)[-1]
+
+
+class OnlineDecoder:
+    def __init__(self, decoding: Decoding, fps: float, hmm: PhaseHMM | None = None):
+        self.decoding = decoding
+        self.smoother = OnlineSmoother(decoding, fps, hmm)
+        self.decision = PhaseDecision(decoding.dwell(fps), decoding.forward_only)
+        self.reset()
+
+    def reset(self) -> None:
+        self.smoother.reset()
+        self.decision.reset()
+        self.smoothed: np.ndarray | None = None
+
+    @property
+    def phase(self) -> int:
+        return FIRST_PHASE if self.decision.current is None else self.decision.current
+
+    def update(self, probabilities: np.ndarray, interrupted: bool = False) -> int:
+        if self.decoding.hold_interruptions and interrupted:
+            return self.phase
+        self.smoothed = self.smoother.update(probabilities)
+        return self.decision.update(self.smoothed)
 
 
 def decodings(methods: Sequence[str], smoothing_seconds: Sequence[float]) -> list[Decoding]:

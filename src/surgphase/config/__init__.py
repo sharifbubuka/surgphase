@@ -44,6 +44,7 @@ TEMPORAL_METHODS = [
     "moving_median",
     "exponential_moving_average",
     "hmm_filter",
+    "hmm_forward",
 ]
 
 HMM_PSEUDOCOUNT = 1.0
@@ -55,6 +56,8 @@ ROOT_DIR = Path(__file__).parent.parent.parent.parent
 PHASE_GROUP_FILE = ROOT_DIR / "assets/phases/default.json"
 
 PROMPTS_FILE = ROOT_DIR / "assets/prompts/default.json"
+
+INTERRUPTION_PROMPTS_FILE = ROOT_DIR / "assets/prompts/interruption.json"
 
 VIDEOS_DIR = ROOT_DIR / "assets/videos"
 
@@ -108,6 +111,7 @@ __all__ = [
     "ROOT_DIR",
     "PHASE_GROUP_FILE",
     "PROMPTS_FILE",
+    "INTERRUPTION_PROMPTS_FILE",
     "VIDEOS_DIR",
     "FRAMES_DIR",
     "ANNOTATIONS_DIR",

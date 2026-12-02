@@ -12,7 +12,7 @@ from surgphase.data.encoding import EncodingSpec
 from surgphase.finetuning.head import PhaseHead, load_head, save_head
 from surgphase.finetuning.sequence_head import SequenceHead
 from surgphase.models.base import BaseVideoEncoder
-from surgphase.temporal import Decoding, OnlineSmoother, PhaseHMM
+from surgphase.temporal import Decoding, OnlineDecoder, PhaseHMM
 
 RECOGNIZER_FILE = "recognizer.json"
 HMM_FILE = "hmm.npz"
@@ -110,7 +110,7 @@ class OnlineRecognizer:
         self.encoder = encoder
         self.spec = spec
         self.heads = [head.to(encoder.device).eval() for head in heads]
-        self.smoother = OnlineSmoother(spec.decoding, spec.fps, hmm)
+        self.decoder = OnlineDecoder(spec.decoding, spec.fps, hmm)
         self.history = (spec.encoding.clip_length - 1) * spec.encoding.clip_stride + 1
         self.offsets = (
             torch.arange(spec.encoding.clip_length - 1, -1, -1) * spec.encoding.clip_stride
@@ -125,7 +125,7 @@ class OnlineRecognizer:
         self.frames: deque[torch.Tensor] = deque(maxlen=self.history)
         self.embeddings: list[torch.Tensor] = []
         self.index = -1
-        self.smoother.reset()
+        self.decoder.reset()
 
     @torch.no_grad()
     def step(self, frame: Image.Image) -> Recognition:
@@ -144,11 +144,11 @@ class OnlineRecognizer:
             ]
         probabilities = torch.stack([item.softmax(dim=0) for item in logits]).mean(dim=0)
         probabilities = probabilities.cpu().numpy().astype(np.float64)
-        smoothed = self.smoother.update(probabilities)
+        phase_index = self.decoder.update(probabilities)
         return Recognition(
             index=self.index,
             probabilities=probabilities,
-            smoothed=smoothed,
-            phase_index=int(smoothed.argmax()),
+            smoothed=self.decoder.smoothed,
+            phase_index=phase_index,
             warming_up=self.index + 1 < self.spec.encoding.clip_length,
         )

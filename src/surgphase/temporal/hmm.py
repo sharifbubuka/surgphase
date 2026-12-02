@@ -36,6 +36,9 @@ class PhaseHMM:
             prior += np.bincount(labels[labelled], minlength=num_phases)
         return cls(_normalize_rows(transitions), _normalize_rows(initial), _normalize_rows(prior))
 
+    def left_to_right(self) -> "PhaseHMM":
+        return PhaseHMM(_normalize_rows(np.triu(self.transition)), self.initial, self.prior)
+
     @property
     def num_phases(self) -> int:
         return len(self.prior)

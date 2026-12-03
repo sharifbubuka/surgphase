@@ -27,5 +27,5 @@ cmd = "python scripts/rescore.py"
 # uv run poe rescore --loso-dir results/evaluation/heads --test-dir results/evaluation/test --models HecVL SurgVLP PeskaVLP SurgCLIP SurgMotion300M --fps 1 --output-dir results/evaluation/ladder/heads
 
 [tasks.demo]
-cmd = "python scripts/demo.py"
+cmd = "python scripts/demo.py --recognizer results/models/SurgCLIP/sequence_head/tcn3x8 --method none --dwell-seconds 5 --strict-order --hold-interruptions"
 # uv run poe demo --port 8010

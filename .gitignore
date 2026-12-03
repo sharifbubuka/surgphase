@@ -10,9 +10,22 @@ wheels/
 .venv
 
 # surgphase
+logs/*
 assets/*
 results/*
+report_figures/*
 
 # ide
 .vscode/
 
+# ai
+.claude/*/**
+.agents/
+skills-lock.json
+CLAUDE.md
+GLOSSARY.md
+
+# documentation
+PRESENTATION.md
+PROGRESS_REPORT.md
+junk/

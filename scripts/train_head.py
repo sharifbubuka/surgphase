@@ -16,12 +16,16 @@ from surgphase.config import (
     EMBEDDINGS_DIR,
     MODEL_NUM_FRAMES,
     MODEL_WEIGHTS_DIR,
-    PHASE_GROUPS,
-    PHASES_DIR,
+    PHASE_GROUP_FILE,
     PREPROCESSORS,
     ROOT_DIR,
 )
-from surgphase.data import PhaseMapper, Surgery, load_surgeries
+from surgphase.data import (
+    EncodingSpec,
+    PhaseMapper,
+    load_phase_group,
+    load_surgeries,
+)
 from surgphase.finetuning import (
     HEAD_TYPES,
     Split,
@@ -29,9 +33,10 @@ from surgphase.finetuning import (
     build_head,
     evaluate,
     fit,
+    frame_split,
     save_head,
 )
-from surgphase.inference import encoding_batch_size, load_or_encode
+from surgphase.inference import load_or_encode
 from surgphase.models import default_device, find_weights, load_model
 
 
@@ -41,24 +46,10 @@ def set_seed(seed: int) -> None:
     torch.manual_seed(seed)
 
 
-def surgery_embeddings(args: argparse.Namespace, surgery: Surgery, encoder) -> torch.Tensor:
-    return load_or_encode(
-        args.cache_dir,
-        args.model,
-        args.preprocessor,
-        surgery,
-        args.clip_length,
-        args.clip_stride,
-        encoder,
-        args.encode_batch_size,
-        args.num_workers,
-    )
-
-
 def describe_split(name: str, split: Split, mapper: PhaseMapper) -> None:
-    labels = torch.cat([labels for _, labels in split.values()])
+    labels = torch.cat([sequence.labels for sequence in split.values()])
     counts = Counter(labels.tolist())
-    sizes = ", ".join(f"{surgery}={len(y)}" for surgery, (_, y) in split.items())
+    sizes = ", ".join(f"{surgery}={len(sequence)}" for surgery, sequence in split.items())
     print(f"{name}: {len(labels)} samples ({sizes})")
     for index in range(mapper.num_phases()):
         print(
@@ -74,7 +65,6 @@ def parse_args() -> argparse.Namespace:
     )
     data = parser.add_argument_group("data")
     data.add_argument("--annotations", type=Path, required=True, help="Annotated frames CSV")
-    data.add_argument("--phase-group", choices=PHASE_GROUPS, required=True)
     data.add_argument("--fps", type=float, required=True, help="Sample rate to use")
     data.add_argument(
         "--frames-root",
@@ -87,7 +77,10 @@ def parse_args() -> argparse.Namespace:
     )
     data.add_argument("--val-surgeries", nargs="+", help="Default: the last surgery in the CSV")
     data.add_argument(
-        "--test-surgeries", nargs="+", default=[], help="Evaluated once with the best head"
+        "--test-surgeries",
+        nargs="+",
+        default=[],
+        help="Evaluated once with the best head. Default: the test split of the CSV",
     )
     data.add_argument(
         "--frame-stride", type=int, default=1, help="Use every Nth labelled frame (default: 1)"
@@ -171,28 +164,37 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     set_seed(args.seed)
 
-    if args.clip_length is None:
-        args.clip_length = MODEL_NUM_FRAMES[args.model]
-    if args.encode_batch_size is None:
-        args.encode_batch_size = encoding_batch_size(args.clip_length)
-    if args.model.startswith("SurgMotion") and args.clip_length % 2:
-        print("SurgMotion needs an even --clip-length (tubelet size 2)", file=sys.stderr)
-        return 1
-    if min(args.clip_length, args.clip_stride, args.frame_stride) < 1:
+    if min(args.clip_length or 1, args.clip_stride, args.frame_stride) < 1:
         print("--clip-length, --clip-stride and --frame-stride must be >= 1", file=sys.stderr)
         return 1
+    spec = EncodingSpec.for_model(args.model, args.preprocessor, args.clip_stride, args.clip_length)
+    args.clip_length = spec.clip_length
+    if args.encode_batch_size is None:
+        args.encode_batch_size = spec.batch_size
+    if args.model.startswith("SurgMotion") and spec.clip_length % 2:
+        print("SurgMotion needs an even --clip-length (tubelet size 2)", file=sys.stderr)
+        return 1
 
-    mapper = PhaseMapper(PHASES_DIR / f"{args.phase_group}.json")
+    phase_group = load_phase_group(PHASE_GROUP_FILE)
+    mapper = PhaseMapper(phase_group)
     num_phases = mapper.num_phases()
-    surgeries = load_surgeries(
-        args.annotations, PHASES_DIR / f"{args.phase_group}.json", args.frames_root, args.fps
-    )
+    surgeries = load_surgeries(args.annotations, phase_group, args.frames_root, args.fps)
 
-    surgery_ids = list(surgeries)
+    test_split = [
+        surgery_id for surgery_id, surgery in surgeries.items() if surgery.split == "test"
+    ]
+    surgery_ids = [surgery_id for surgery_id in surgeries if surgery_id not in test_split]
+    args.test_surgeries = args.test_surgeries or test_split
+    reserved = (set(args.train_surgeries or []) | set(args.val_surgeries or [])) & set(test_split)
+    if reserved:
+        print(
+            f"Test-split surgeries cannot be used for training: {sorted(reserved)}", file=sys.stderr
+        )
+        return 1
     val_surgeries = args.val_surgeries or surgery_ids[-1:]
     held_out = set(val_surgeries) | set(args.test_surgeries)
     train_surgeries = args.train_surgeries or [s for s in surgery_ids if s not in held_out]
-    unknown = (set(train_surgeries) | held_out) - set(surgery_ids)
+    unknown = (set(train_surgeries) | held_out) - set(surgeries)
     if unknown:
         print(
             f"Surgeries not in the CSV: {sorted(unknown)} (available: {surgery_ids})",
@@ -227,7 +229,7 @@ def main() -> int:
         return 1
 
     print(
-        f"Model {args.model}, phase group {args.phase_group} ({num_phases} phases), "
+        f"Model {args.model}, phase group {phase_group.name} ({num_phases} phases), "
         f"clip length {args.clip_length}, clip stride {args.clip_stride}, frame stride {args.frame_stride}"
     )
 
@@ -238,30 +240,30 @@ def main() -> int:
         print(f"Loading encoder {args.model} on {args.device}...")
         return load_model(args.model, args.device, weights, args.preprocessor)
 
-    embeddings: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+    embeddings: dict[str, torch.Tensor] = {}
     start = time.perf_counter()
     for surgery_id in used:
         surgery = surgeries[surgery_id]
         if not surgery.labelled.any():
             print(f"{surgery_id} has no labelled frames", file=sys.stderr)
             return 1
-        x = surgery_embeddings(args, surgery, encoder)
-        keep = np.flatnonzero(surgery.labelled)[:: args.frame_stride]
-        embeddings[surgery_id] = (x[keep], torch.from_numpy(surgery.labels[keep]))
+        embeddings[surgery_id] = load_or_encode(
+            args.cache_dir, spec, surgery, encoder, args.encode_batch_size, args.num_workers
+        )
     print(f"Embeddings ready in {time.perf_counter() - start:.1f}s")
     encoder.cache_clear()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
-    train_split = {s: embeddings[s] for s in train_surgeries}
-    val_split = {s: embeddings[s] for s in val_surgeries}
-    test_split = {s: embeddings[s] for s in args.test_surgeries}
+    train_split = frame_split(surgeries, embeddings, train_surgeries, args.frame_stride)
+    val_split = frame_split(surgeries, embeddings, val_surgeries, args.frame_stride)
+    test_split = frame_split(surgeries, embeddings, args.test_surgeries, args.frame_stride)
     describe_split("Train", train_split, mapper)
     describe_split("Val", val_split, mapper)
     if test_split:
         describe_split("Test", test_split, mapper)
 
-    embedding_dim = next(iter(embeddings.values()))[0].shape[1]
+    embedding_dim = next(iter(embeddings.values())).shape[1]
     head = build_head(args.head_type, embedding_dim, num_phases, args.dropout)
     print(
         f"Training {args.head_type} head: {embedding_dim} -> {num_phases}, "
@@ -279,19 +281,19 @@ def main() -> int:
 
     print(f"\nBest epoch: {result.best_epoch} (selected on val {args.select_metric})")
     for split_name, split_result in results.items():
-        overall = split_result["overall"]
+        overall = split_result.overall
         print(
-            f"{split_name.capitalize():>5}: acc={overall['accuracy']:.4f} f1_macro={overall['f1_macro']:.4f} "
-            f"iou={overall['iou']:.4f} precision={overall['precision']:.4f} recall={overall['recall']:.4f}"
+            f"{split_name.capitalize():>5}: acc={overall.accuracy:.4f} f1_macro={overall.f1_macro:.4f} "
+            f"iou={overall.iou:.4f} precision={overall.precision:.4f} recall={overall.recall:.4f}"
         )
-        for surgery_id, metrics in split_result["per_surgery"].items():
+        for surgery_id, metrics in split_result.per_surgery.items():
             print(
-                f"       {surgery_id}: acc={metrics['accuracy']:.4f} f1_macro={metrics['f1_macro']:.4f}"
+                f"       {surgery_id}: acc={metrics.accuracy:.4f} f1_macro={metrics.f1_macro:.4f}"
             )
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     stem = args.name or (
-        f"{args.model}_{args.preprocessor}_{args.phase_group}_fps{args.fps:g}_{args.head_type}"
+        f"{args.model}_{args.preprocessor}_{phase_group.name}_fps{args.fps:g}_{args.head_type}"
     )
     head_path = args.output_dir / f"{stem}_head.pt"
     summary_path = args.output_dir / f"{stem}_summary.json"
@@ -309,8 +311,8 @@ def main() -> int:
         "phase_ids": mapper.get_all_phase_ids(),
         "phase_names": mapper.get_all_phase_names(),
         "best_epoch": result.best_epoch,
-        "results": results,
-        "history": result.history,
+        "results": {name: asdict(evaluation) for name, evaluation in results.items()},
+        "history": [asdict(epoch) for epoch in result.history],
     }
     with summary_path.open("w", encoding="utf-8") as file:
         json.dump(summary, file, indent=2)

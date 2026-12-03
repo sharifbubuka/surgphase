@@ -20,7 +20,6 @@ class Phase:
     id: str
     order: int
     name: str
-    prompts: Prompts
 
 
 @dataclass(frozen=True)
@@ -58,16 +57,6 @@ def load_phase_group(
             id=phase_id,
             order=phase_data["order"],
             name=phase_data["name"],
-            prompts=Prompts(
-                descriptive=[
-                    Prompt(id=p["id"], message=p["message"])
-                    for p in phase_data["prompts"]["descriptive"]
-                ],
-                narrative=[
-                    Prompt(id=p["id"], message=p["message"])
-                    for p in phase_data["prompts"]["narrative"]
-                ],
-            ),
         )
 
     return PhaseGroup(
@@ -77,6 +66,19 @@ def load_phase_group(
         surgery_name=phase_group_data["surgery_name"],
         phases=phases,
     )
+
+
+def load_prompts(file_path: str | Path) -> dict[str, Prompts]:
+    with Path(file_path).open("r", encoding="utf-8") as file:
+        prompts_data = json.load(file)
+
+    return {
+        phase_id: Prompts(
+            descriptive=[Prompt(id=p["id"], message=p["message"]) for p in styles["descriptive"]],
+            narrative=[Prompt(id=p["id"], message=p["message"]) for p in styles["narrative"]],
+        )
+        for phase_id, styles in prompts_data.items()
+    }
 
 
 def ordered_phases(phase_group: PhaseGroup) -> list[Phase]:

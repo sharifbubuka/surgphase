@@ -8,16 +8,16 @@ import torch
 
 from surgphase.config import (
     EMBEDDINGS_DIR,
+    FRAME_CACHE_DIR,
     MODEL_NUM_FRAMES,
     MODEL_WEIGHTS_DIR,
     MODELS,
-    PHASE_GROUPS,
-    PHASES_DIR,
+    PHASE_GROUP_FILE,
     PREPROCESSORS,
     ROOT_DIR,
 )
-from surgphase.data import load_surgeries
-from surgphase.inference import embedding_cache_path, encoding_batch_size, load_or_encode
+from surgphase.data import EncodingSpec, load_phase_group, load_surgeries
+from surgphase.inference import embedding_cache_path, load_or_encode
 from surgphase.models import default_device, find_weights, load_model
 
 
@@ -27,7 +27,6 @@ def parse_args() -> argparse.Namespace:
         "embeddings, so notebooks and training scripts never re-encode."
     )
     parser.add_argument("--annotations", type=Path, required=True, help="Annotated frames CSV")
-    parser.add_argument("--phase-group", choices=PHASE_GROUPS, required=True)
     parser.add_argument("--fps", type=float, nargs="+", required=True)
     parser.add_argument("--models", nargs="+", choices=list(MODEL_NUM_FRAMES), default=MODELS)
     parser.add_argument("--surgeries", nargs="+", help="Default: every surgery in the CSV")
@@ -35,6 +34,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--clip-stride", type=int, default=1)
     parser.add_argument("--frames-root", type=Path, default=ROOT_DIR)
     parser.add_argument("--cache-dir", type=Path, default=EMBEDDINGS_DIR)
+    parser.add_argument(
+        "--frame-cache-dir",
+        type=Path,
+        default=FRAME_CACHE_DIR,
+        help="Letterboxed frames are cached here once and shared by every letterbox model",
+    )
     parser.add_argument("--weights-dir", type=Path, default=MODEL_WEIGHTS_DIR)
     parser.add_argument("--device", default=default_device())
     parser.add_argument(
@@ -46,10 +51,11 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    phase_group = load_phase_group(PHASE_GROUP_FILE)
     surgeries_by_fps = {
         fps: load_surgeries(
             args.annotations,
-            PHASES_DIR / f"{args.phase_group}.json",
+            phase_group,
             args.frames_root,
             fps,
             args.surgeries,
@@ -66,8 +72,8 @@ def main() -> int:
                 return 1
 
     for model_name in args.models:
-        clip_length = MODEL_NUM_FRAMES[model_name]
-        batch_size = args.batch_size or encoding_batch_size(clip_length)
+        spec = EncodingSpec.for_model(model_name, args.preprocessor, args.clip_stride)
+        batch_size = args.batch_size or spec.batch_size
         weights = find_weights(args.weights_dir, model_name)
 
         @cache
@@ -77,28 +83,19 @@ def main() -> int:
 
         for fps, surgeries in surgeries_by_fps.items():
             for surgery in surgeries.values():
-                path = embedding_cache_path(
-                    args.cache_dir,
-                    model_name,
-                    args.preprocessor,
-                    surgery,
-                    clip_length,
-                    args.clip_stride,
-                )
+                path = embedding_cache_path(args.cache_dir, spec, surgery)
                 if path.is_file():
                     print(f"{model_name} {surgery.id} @ {fps:g} fps: cached at {path}")
                     continue
                 start = time.perf_counter()
                 embeddings = load_or_encode(
                     args.cache_dir,
-                    model_name,
-                    args.preprocessor,
+                    spec,
                     surgery,
-                    clip_length,
-                    args.clip_stride,
                     encoder,
                     batch_size,
                     args.num_workers,
+                    args.frame_cache_dir,
                 )
                 print(
                     f"{model_name} {surgery.id} @ {fps:g} fps: {tuple(embeddings.shape)} "

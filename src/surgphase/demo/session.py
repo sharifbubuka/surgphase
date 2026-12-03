@@ -1,9 +1,8 @@
 import time
 from dataclasses import dataclass
 
-from PIL import Image
-
-from surgphase.data import Surgery
+from surgphase.demo.stream import LiveVideo
+from surgphase.demo.videos import DemoVideo
 from surgphase.inference import OnlineRecognizer
 
 
@@ -22,9 +21,10 @@ class FrameResult:
 
 
 class RecognitionSession:
-    def __init__(self, recognizer: OnlineRecognizer, surgery: Surgery):
+    def __init__(self, recognizer: OnlineRecognizer, video: DemoVideo):
         self.recognizer = recognizer
-        self.surgery = surgery
+        self.video = video
+        self.live = LiveVideo(video.path, video.fps)
         self.recognizer.reset()
 
     @property
@@ -33,14 +33,13 @@ class RecognitionSession:
 
     @property
     def finished(self) -> bool:
-        return self.next_index >= len(self.surgery.frame_paths)
+        return self.next_index >= self.video.samples
 
     def step(self) -> FrameResult:
         if self.finished:
-            raise IndexError(f"{self.surgery.id} has no frame {self.next_index}")
+            raise IndexError(f"{self.video.id} has no sample {self.next_index}")
         start = time.perf_counter()
-        with Image.open(self.surgery.frame_paths[self.next_index]) as frame:
-            recognition = self.recognizer.step(frame)
+        recognition = self.recognizer.step(self.live.next_sample())
         return FrameResult(
             index=recognition.index,
             phase_index=recognition.phase_index,
@@ -50,3 +49,6 @@ class RecognitionSession:
             interrupted=recognition.interrupted,
             latency_ms=round((time.perf_counter() - start) * 1000, 1),
         )
+
+    def close(self) -> None:
+        self.live.close()

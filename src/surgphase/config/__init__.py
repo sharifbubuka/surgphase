@@ -65,6 +65,8 @@ INTERRUPTION_F_BETA = 0.5
 
 VIDEOS_DIR = ROOT_DIR / "assets/videos"
 
+UPLOADS_DIR = ROOT_DIR / "assets/uploads"
+
 FRAMES_DIR = ROOT_DIR / "assets/frames"
 
 ANNOTATIONS_DIR = ROOT_DIR / "assets/annotations"
@@ -119,6 +121,7 @@ __all__ = [
     "INTERRUPTION_PROMPTS_FILE",
     "INTERRUPTION_F_BETA",
     "VIDEOS_DIR",
+    "UPLOADS_DIR",
     "FRAMES_DIR",
     "ANNOTATIONS_DIR",
     "RESULTS_DIR",

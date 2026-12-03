@@ -8,6 +8,7 @@ from surgphase.config import (
     DEMO_RECOGNIZER_FILE,
     ROOT_DIR,
     TEMPORAL_METHODS,
+    UPLOADS_DIR,
     VIDEOS_DIR,
 )
 from surgphase.demo import create_app, resolve_recognizer
@@ -17,7 +18,7 @@ from surgphase.temporal import Decoding
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Serve the online phase recognition demo on the test surgeries"
+        description="Serve the online phase recognition demo on the test surgeries and uploaded videos"
     )
     parser.add_argument(
         "--recognizer",
@@ -27,6 +28,7 @@ def main() -> None:
     parser.add_argument("--annotations", type=Path, default=ANNOTATIONS_FILE)
     parser.add_argument("--frames-root", type=Path, default=ROOT_DIR)
     parser.add_argument("--videos-dir", type=Path, default=VIDEOS_DIR)
+    parser.add_argument("--uploads-dir", type=Path, default=UPLOADS_DIR)
     parser.add_argument("--frontend-dir", type=Path, default=ROOT_DIR / "frontend/dist")
     parser.add_argument("--device", default=default_device())
     parser.add_argument("--host", default="127.0.0.1")
@@ -57,6 +59,7 @@ def main() -> None:
         args.annotations,
         args.frames_root,
         args.videos_dir,
+        args.uploads_dir,
         args.device,
         args.frontend_dir,
         decoding,

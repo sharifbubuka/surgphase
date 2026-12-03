@@ -1,10 +1,11 @@
 import asyncio
 import contextlib
 import json
+import uuid
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -26,6 +27,7 @@ from surgphase.data import (
     ordered_phases,
 )
 from surgphase.demo.session import RecognitionSession
+from surgphase.demo.videos import UploadClash, UploadError, VideoLibrary
 from surgphase.inference import OnlineRecognizer, load_or_encode, load_recognizer
 from surgphase.models import BaseVisionLanguageModel, find_weights, load_model
 from surgphase.temporal import HMM_METHODS, Decoding, PhaseHMM
@@ -48,6 +50,7 @@ def create_app(
     annotations_file: str | Path,
     frames_root: str | Path,
     videos_dir: str | Path,
+    uploads_dir: str | Path,
     device: str,
     frontend_dir: str | Path | None = None,
     decoding: Decoding | None = None,
@@ -61,6 +64,7 @@ def create_app(
         raise ValueError(f"recognizer phases {spec.phase_ids} differ from {PHASE_GROUP_FILE}")
     surgeries = load_surgeries(annotations_file, phase_group, frames_root, spec.fps, split="test")
     train = load_surgeries(annotations_file, phase_group, frames_root, spec.fps, split="train")
+    library = VideoLibrary(surgeries, videos_dir, uploads_dir, spec.fps)
     if spec.decoding.method in HMM_METHODS and hmm is None:
         hmm = PhaseHMM.fit(
             [surgery.labels for surgery in train.values()], len(phases), HMM_PSEUDOCOUNT
@@ -111,10 +115,11 @@ def create_app(
 
     app = FastAPI(title="Online surgical phase recognition")
 
-    def surgery_or_404(surgery_id: str):
-        if surgery_id not in surgeries:
-            raise HTTPException(404, f"{surgery_id} is not a test surgery")
-        return surgeries[surgery_id]
+    def video_or_404(video_id: str):
+        video = library.get(video_id)
+        if video is None:
+            raise HTTPException(404, f"no video {video_id}")
+        return video
 
     @app.get("/api/config")
     def config() -> dict:
@@ -137,25 +142,44 @@ def create_app(
             ],
         }
 
-    @app.get("/api/surgeries")
-    def list_surgeries() -> list[dict]:
-        return [
-            {"id": surgery.id, "frames": len(surgery.frame_paths), "fps": surgery.fps}
-            for surgery in surgeries.values()
-        ]
+    @app.get("/api/videos")
+    def list_videos() -> list[dict]:
+        return [video.summary() for video in library.all()]
 
-    @app.get("/api/surgeries/{surgery_id}/ground-truth")
-    def ground_truth(surgery_id: str) -> dict:
-        surgery = surgery_or_404(surgery_id)
-        return {"surgery_id": surgery.id, "labels": surgery.labels.tolist()}
+    @app.get("/api/videos/{video_id}/ground-truth")
+    def ground_truth(video_id: str) -> dict:
+        video = video_or_404(video_id)
+        if video.labels is None:
+            raise HTTPException(404, f"{video_id} has no ground truth")
+        return {"surgery_id": video.id, "labels": video.labels.tolist()}
 
-    @app.get("/api/videos/{surgery_id}")
-    def video(surgery_id: str) -> FileResponse:
-        surgery_or_404(surgery_id)
-        path = Path(videos_dir) / f"{surgery_id}.mp4"
-        if not path.is_file():
-            raise HTTPException(404, f"no video for {surgery_id}")
-        return FileResponse(path, media_type="video/mp4")
+    @app.get("/api/videos/{video_id}")
+    def video_file(video_id: str) -> FileResponse:
+        video = video_or_404(video_id)
+        return FileResponse(video.path, media_type=video.media_type)
+
+    @app.post("/api/uploads", status_code=201)
+    async def upload(name: str, request: Request) -> dict:
+        Path(uploads_dir).mkdir(parents=True, exist_ok=True)
+        incoming = Path(uploads_dir) / f".incoming-{uuid.uuid4().hex}"
+        try:
+            with incoming.open("wb") as file:
+                async for chunk in request.stream():
+                    file.write(chunk)
+            video = await run_in_threadpool(library.add, name, incoming)
+        except UploadClash as error:
+            raise HTTPException(409, str(error)) from error
+        except UploadError as error:
+            raise HTTPException(400, str(error)) from error
+        finally:
+            incoming.unlink(missing_ok=True)
+        return video.summary()
+
+    @app.delete("/api/uploads/{video_id}", status_code=204)
+    def delete_upload(video_id: str) -> Response:
+        if not library.delete(video_id):
+            raise HTTPException(404, f"{video_id} is not an uploaded video")
+        return Response(status_code=204)
 
     @app.websocket("/api/recognize")
     async def recognize(websocket: WebSocket) -> None:
@@ -188,21 +212,22 @@ def create_app(
                 state["stopped"] = True
                 wake.set()
                 await worker
+                if state["session"] is not None:
+                    state["session"].close()
+                    state["session"] = None
 
             worker = asyncio.create_task(process())
             try:
                 while True:
                     message = await websocket.receive_json()
                     if message.get("type") == "start":
-                        surgery = surgeries.get(message.get("surgery"))
-                        if surgery is None:
-                            await websocket.send_json(
-                                {"type": "error", "message": "unknown test surgery"}
-                            )
+                        video = await run_in_threadpool(library.get, message.get("surgery"))
+                        if video is None:
+                            await websocket.send_json({"type": "error", "message": "unknown video"})
                             continue
                         await stop(worker)
                         state["session"] = await run_in_threadpool(
-                            RecognitionSession, recognizer, surgery
+                            RecognitionSession, recognizer, video
                         )
                         state["target"] = -1
                         state["stopped"] = False
@@ -210,8 +235,8 @@ def create_app(
                         await websocket.send_json(
                             {
                                 "type": "started",
-                                "surgery": surgery.id,
-                                "frames": len(surgery.frame_paths),
+                                "surgery": video.id,
+                                "frames": video.samples,
                             }
                         )
                     elif message.get("type") == "advance" and state["session"] is not None:

@@ -9,10 +9,12 @@ import { Switch } from '@/components/ui/switch'
 import { useRecognition } from '@/hooks/useRecognition'
 import {
   type DemoConfig,
-  type SurgerySummary,
+  type VideoSummary,
+  deleteVideo,
   fetchConfig,
   fetchGroundTruth,
-  fetchSurgeries,
+  fetchVideos,
+  uploadVideo,
   videoUrl,
 } from '@/lib/api'
 import { formatSeconds } from '@/lib/time'
@@ -34,30 +36,68 @@ function describeDecoding(config: DemoConfig) {
 
 export default function App() {
   const [config, setConfig] = useState<DemoConfig | null>(null)
-  const [surgeries, setSurgeries] = useState<SurgerySummary[]>([])
+  const [videos, setVideos] = useState<VideoSummary[]>([])
   const [surgeryId, setSurgeryId] = useState<string | null>(null)
-  const [groundTruth, setGroundTruth] = useState<number[]>([])
+  const [loadedTruth, setLoadedTruth] = useState<{ id: string; labels: number[] } | null>(null)
   const [speed, setSpeed] = useState(1)
   const [playing, setPlaying] = useState(false)
   const [showGroundTruth, setShowGroundTruth] = useState(true)
   const [videoSecond, setVideoSecond] = useState(0)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null)
+  const [libraryError, setLibraryError] = useState<string | null>(null)
   const video = useRef<HTMLVideoElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
   const recognition = useRecognition()
   const { start, advance } = recognition
 
   useEffect(() => {
-    Promise.all([fetchConfig(), fetchSurgeries()])
-      .then(([loadedConfig, loadedSurgeries]) => {
+    Promise.all([fetchConfig(), fetchVideos()])
+      .then(([loadedConfig, loadedVideos]) => {
         setConfig(loadedConfig)
-        setSurgeries(loadedSurgeries)
-        setSurgeryId(loadedSurgeries[0]?.id ?? null)
+        setVideos(loadedVideos)
+        setSurgeryId(loadedVideos[0]?.id ?? null)
       })
       .catch((error: Error) => setLoadError(error.message))
   }, [])
 
-  const surgery = surgeries.find((item) => item.id === surgeryId) ?? null
+  const surgery = videos.find((item) => item.id === surgeryId) ?? null
   const total = surgery?.frames ?? 1
+  const hasGroundTruth = surgery?.has_ground_truth ?? false
+  const groundTruth = hasGroundTruth && loadedTruth?.id === surgeryId ? loadedTruth.labels : []
+  const testVideos = videos.filter((item) => item.kind === 'test')
+  const uploadedVideos = videos.filter((item) => item.kind === 'upload')
+
+  const onUpload = async (file: File) => {
+    setLibraryError(null)
+    setUploadProgress(0)
+    try {
+      const uploaded = await uploadVideo(file, setUploadProgress)
+      setVideos(await fetchVideos())
+      setSurgeryId(uploaded.id)
+    } catch (error) {
+      setLibraryError((error as Error).message)
+    } finally {
+      setUploadProgress(null)
+      if (fileInput.current) fileInput.current.value = ''
+    }
+  }
+
+  const onDelete = async () => {
+    if (!surgery || surgery.kind !== 'upload') return
+    if (!window.confirm(`Delete the uploaded video ${surgery.id}? This cannot be undone.`)) return
+    setLibraryError(null)
+    video.current?.pause()
+    setPlaying(false)
+    try {
+      await deleteVideo(surgery.id)
+      const remaining = await fetchVideos()
+      setVideos(remaining)
+      setSurgeryId(remaining.find((item) => item.kind === 'test')?.id ?? remaining[0]?.id ?? null)
+    } catch (error) {
+      setLibraryError((error as Error).message)
+    }
+  }
 
   const restart = useCallback(() => {
     if (!surgeryId) return
@@ -69,11 +109,11 @@ export default function App() {
   }, [surgeryId, start])
 
   useEffect(() => {
-    if (!surgeryId) return
+    if (!surgeryId || !hasGroundTruth) return
     fetchGroundTruth(surgeryId)
-      .then((data) => setGroundTruth(data.labels))
+      .then((data) => setLoadedTruth({ id: surgeryId, labels: data.labels }))
       .catch((error: Error) => setLoadError(error.message))
-  }, [surgeryId])
+  }, [surgeryId, hasGroundTruth])
 
   useEffect(() => {
     if (recognition.state === 'open') restart()
@@ -133,7 +173,7 @@ export default function App() {
   )
   const behind = latest ? Math.max(0, videoSecond - latest.index) : videoSecond
   const budget = BUDGET_MS / speed
-  const truthAtCursor = latest ? groundTruth[latest.index] : undefined
+  const truthAtCursor = latest && hasGroundTruth ? groundTruth[latest.index] : undefined
 
   if (loadError) {
     return (
@@ -220,19 +260,65 @@ export default function App() {
                   </Button>
                 ))}
               </div>
-              <div className="flex items-center gap-1">
-                {surgeries.map((item) => (
-                  <Button
-                    key={item.id}
-                    size="sm"
-                    variant={item.id === surgeryId ? 'secondary' : 'ghost'}
-                    onClick={() => setSurgeryId(item.id)}
-                  >
-                    {item.id}
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Video"
+                  className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+                  value={surgeryId ?? ''}
+                  onChange={(event) => setSurgeryId(event.target.value)}
+                  disabled={uploadProgress !== null}
+                >
+                  <optgroup label="Test surgeries">
+                    {testVideos.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.id}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {uploadedVideos.length > 0 && (
+                    <optgroup label="Uploaded videos">
+                      {uploadedVideos.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.id}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept=".mp4,.webm,video/mp4,video/webm"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    if (file) void onUpload(file)
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => fileInput.current?.click()}
+                  disabled={uploadProgress !== null}
+                >
+                  Upload
+                </Button>
+                {surgery?.kind === 'upload' && (
+                  <Button size="sm" variant="destructive" onClick={onDelete} disabled={uploadProgress !== null}>
+                    Delete
                   </Button>
-                ))}
+                )}
               </div>
             </div>
+            {uploadProgress !== null && (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                  <div className="h-full bg-primary transition-all" style={{ width: `${uploadProgress * 100}%` }} />
+                </div>
+                {uploadProgress < 1 ? `Uploading ${(uploadProgress * 100).toFixed(0)}%` : 'Checking video'}
+              </div>
+            )}
+            {libraryError && <div className="text-xs text-destructive">{libraryError}</div>}
           </CardContent>
         </Card>
 
@@ -323,14 +409,16 @@ export default function App() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Phase progression</CardTitle>
-          <CardDescription className="flex items-center gap-2">
-            <Switch checked={showGroundTruth} onCheckedChange={(checked) => setShowGroundTruth(checked)} />
-            Show ground truth
-          </CardDescription>
+          {hasGroundTruth && (
+            <CardDescription className="flex items-center gap-2">
+              <Switch checked={showGroundTruth} onCheckedChange={(checked) => setShowGroundTruth(checked)} />
+              Show ground truth
+            </CardDescription>
+          )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
           <PhaseTimeline label="Predicted" labels={predicted} total={total} phases={phases} cursor={videoSecond} />
-          {showGroundTruth && (
+          {hasGroundTruth && showGroundTruth && (
             <PhaseTimeline label="Ground truth" labels={groundTruth} total={total} phases={phases} cursor={videoSecond} />
           )}
           <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted-foreground">

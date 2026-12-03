@@ -17,9 +17,24 @@ SurgPhase benchmarks pretrained surgical foundation models for frame-level phase
 
 - **Zero-shot** classification from text prompts (vision-language models only).
 - **Frame heads** (linear / MLP) and a causal **MS-TCN sequence head** trained on frozen embeddings.
-- **Temporal decoding** (online only): trailing moving average, moving median, exponential moving average and HMM forward filtering.
-- **Evaluation** with leave-one-surgery-out on the train split and a held-back test split: accuracy, macro F1, Jaccard, edit score and segmental F1@{10, 25, 50}.
-- **Demo** of online recognition on a test surgery in the browser.
+- **Temporal decoding** (online only): trailing moving average, moving median, exponential moving average and HMM forward filtering, followed by decision rules: a dwell time, forward-only, **strict phase order**, and holding the phase during camera interruptions detected from text prompts.
+- **Evaluation** with leave-one-surgery-out on the train split and a held-back test split: accuracy, macro F1, Jaccard, edit score, segmental F1@{10, 25, 50}, and timeline stability (false switches per hour, boundary delay, missed boundaries).
+- **Decoder ladder**: saved predictions are rescored with each decoding step, without re-encoding or retraining.
+- **Demo** of online recognition in the browser: the final system decodes the video live, one frame per second, on a test surgery or an uploaded video.
+
+## Results
+
+14 TEP surgeries: 12 for leave-one-surgery-out evaluation, 2 test surgeries (pat01, pat13) scored once at the end.
+
+| System | Macro F1 | Notes |
+|---|---|---|
+| Nearest-neighbour lookup on frozen embeddings | 0.43–0.60 | no training (leave-one-out) |
+| Zero-shot, best model (SurgCLIP, narrative prompts) | 0.41 | leave-one-out; flickers hundreds of times per surgery |
+| Best trained head per encoder | 0.62–0.66 | leave-one-out, before temporal decoding |
+| SurgCLIP + temporal CNN + strict order (5 s dwell, hold) | 0.64 | leave-one-out; ~3 false switches per hour, edit score 0.90 |
+| Same system on the test surgeries | **0.76** | accuracy 0.80, phase order exactly right in both, transitions ~25 s late |
+
+The full analysis is in `notebooks/`.
 
 ## Models
 
@@ -51,13 +66,15 @@ Videos, frames and annotations are not distributed. Use this layout:
 assets/
 ├── videos/<surgery>.mp4
 ├── frames/<surgery>/fps1/frame_000000.png         # created by sample-frames
-├── annotations/default/<surgery>.json             # phase intervals per surgery
+├── annotations/default/<surgery>.json             # phase intervals and camera interruptions per surgery
 ├── annotations/default/annotated_frames.csv       # created by annotate-frames
 ├── phases/default.json                            # the five phases and their order
-└── prompts/default.json                           # zero-shot prompts per phase
+├── prompts/default.json                           # zero-shot prompts per phase (narrative and descriptive)
+├── prompts/interruption.json                      # prompts for detecting camera interruptions
+└── uploads/                                       # videos uploaded through the demo (created on first upload)
 ```
 
-The videos show laparoscopic totally extraperitoneal (TEP) inguinal hernia repair, annotated in five phases: preperitoneal access, space dissection, sac reduction, mesh placement and desufflation. Everything runs at 1 fps, and every decoder is online (it only uses the current and earlier frames). See `docs/adr/` for why.
+The videos show laparoscopic totally extraperitoneal (TEP) inguinal hernia repair, annotated in five phases that always occur in this order: preperitoneal access, space dissection, sac reduction, mesh placement and desufflation. **Camera interruptions** (the camera outside the body, inside a port, or pressed against tissue) are annotated separately in each surgery's JSON under `interruptions`; the phase carries on through them, so they are used for evaluation and for the hold rule, never as a phase. Everything runs at 1 fps, and every decoder is online (it only uses the current and earlier frames).
 
 ## Usage
 
@@ -73,10 +90,10 @@ uv run poe sample-frames --video assets/videos/pat01.mp4 assets/videos/pat03.mp4
 **2. Annotate frames**
 
 ```sh
-uv run poe annotate-frames --surgery-id pat01 pat03 pat04 --annotation-id default \
-  --frames-dir assets/frames/pat01/fps1 assets/frames/pat03/fps1 assets/frames/pat04/fps1 --fps 1 \
-  --annotations assets/annotations/default/pat01.json assets/annotations/default/pat03.json assets/annotations/default/pat04.json \
-  --test-surgeries pat01 --output assets/annotations/default/annotated_frames.csv
+uv run poe annotate-frames --surgery-id pat01 pat03 pat13 --annotation-id default \
+  --frames-dir assets/frames/pat01/fps1 assets/frames/pat03/fps1 assets/frames/pat13/fps1 --fps 1 \
+  --annotations assets/annotations/default/pat01.json assets/annotations/default/pat03.json assets/annotations/default/pat13.json \
+  --test-surgeries pat01 pat13 --output assets/annotations/default/annotated_frames.csv
 ```
 
 `--test-surgeries` marks surgeries as the `test` split in the CSV's `split` column. Test surgeries are never used for training or configuration selection.
@@ -112,14 +129,27 @@ uv run poe evaluate --annotations assets/annotations/default/annotated_frames.cs
   --preprocessor letterbox --output-dir results/evaluation/test
 ```
 
-This saves the trained heads under `results/models/` and names the best one (ranked on the train split) in `results/models/demo.json`.
+This saves the trained heads under `results/models/` and names the best one (ranked on the train split by macro F1, with plain smoothing) in `results/models/demo.json`.
 
-**6. Demo** (online recognition on a test surgery in the browser)
+**6. Rescore with the decoder ladder** (no re-encoding or retraining)
+
+```sh
+uv run poe rescore --loso-dir results/evaluation/heads --test-dir results/evaluation/test \
+  --models HecVL SurgVLP PeskaVLP SurgCLIP SurgMotion300M --fps 1 --output-dir results/evaluation/ladder/heads
+```
+
+This rescores the saved per-frame predictions with each decoding step: best smoothing, left-to-right HMM, dwell, hold during detected camera interruptions, forward-only, and strict phase order. Every setting (smoothing window, dwell time, detector threshold) is chosen on the leave-one-out surgeries only, then applied to the test surgeries. Pass `--no-detector` to skip the interruption detector and the hold step.
+
+**7. Demo** (online recognition in the browser)
 
 ```sh
 pnpm -C frontend install && pnpm -C frontend build
 uv run poe demo                    # http://127.0.0.1:8010
 ```
+
+The task runs the final system: SurgCLIP with the temporal CNN head, strict phase order, a 5 s dwell and the hold during camera interruptions. Extra options are appended, e.g. `uv run poe demo --port 8011`; running `python scripts/demo.py` without options serves the recognizer named in `results/models/demo.json` instead.
+
+The demo plays a test surgery, or a video uploaded in the page (`.mp4` as H.264, `.webm` as VP8, VP9 or AV1), as if it were recorded live. The server decodes the frame for each second from the video file only when playback reaches it, never the pre-sampled frames, so forward seeking is disabled during recognition. The test surgeries need their videos in `assets/videos/`. Uploaded videos have no ground truth and can be deleted again.
 
 See `frontend/README.md` for frontend development.
 
@@ -145,7 +175,6 @@ uv run poe load-model --model SurgVLP --head results/finetuning/SurgVLP_native_d
 ├── scripts/            # entry points run by poe tasks
 ├── notebooks/          # analysis of outputs in results/
 ├── frontend/           # demo UI (Vite, React, Tailwind, shadcn/ui)
-├── docs/adr/           # architecture decision records
 └── src/surgphase/
     ├── config/         # global constants and paths
     ├── data/           # annotations, train/test split, phases and prompts
@@ -153,9 +182,9 @@ uv run poe load-model --model SurgVLP --head results/finetuning/SurgVLP_native_d
     ├── inference/      # encoding, embedding cache, online recognizer
     ├── zeroshot/       # text-prompt classifier
     ├── finetuning/     # frame heads, causal TCN head, training
-    ├── temporal/       # online smoothing and HMM filter
-    ├── eval/           # metrics, leave-one-surgery-out folds, predictions
-    ├── demo/           # FastAPI backend for the demo
+    ├── temporal/       # online smoothing, HMM filter, dwell / strict-order rules, interruption hold
+    ├── eval/           # metrics (incl. timeline stability), leave-one-surgery-out folds, predictions
+    ├── demo/           # FastAPI backend for the demo: live video sampling, uploads
     └── viz/            # timelines and confusion matrices
 ```
 

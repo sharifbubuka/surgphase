@@ -1,7 +1,7 @@
 # Demo frontend
 
 Single-page UI for the online phase recognition demo (Vite, React, TypeScript, Tailwind CSS, shadcn/ui).
-It plays a test surgery and shows what the backend recognizes at 1 fps, using only past frames.
+It plays a test surgery or an uploaded video and shows what the backend recognizes at 1 fps, using only past frames.
 
 Requires Node 22 and pnpm.
 
